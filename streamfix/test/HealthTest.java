@@ -1,6 +1,9 @@
 package com.chq.fix;
 
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import kotlin.Unit;
@@ -44,6 +47,8 @@ public class HealthTest {
                 SourceHealth.check(c, base + "/html/e.html", null, "Auto", "embed").label().startsWith("🟢 Responding"),
                 SourceHealth.check(c, base + "/html/e.html", null, "Auto", "embed").label());
 
+        sortTests(c);
+
         // Provider time limit (chq.providerLimitMs=500 for this run).
         check("P1 provider that answers at once", "fast".equals(runProvider(0)), "result passed through");
         long t0 = System.nanoTime();
@@ -56,6 +61,54 @@ public class HealthTest {
 
         System.out.println(failures == 0 ? "ALL HEALTH TESTS PASSED" : failures + " HEALTH TEST(S) FAILED");
         System.exit(failures == 0 ? 0 : 1);
+    }
+
+    static kotlin.Pair source(String name, String path, String quality, boolean torrent) {
+        String url = torrent ? "magnet:?xt=urn:btih:" + name : base + path;
+        return new kotlin.Pair(new com.app.mlounge.data.remote.model.ChqStream(name, url, quality, "mkv", "mkv", null,
+                null, null, null, null, torrent, null, null), null);
+    }
+
+    static String names(List sorted) {
+        StringBuilder b = new StringBuilder();
+        for (Object p : sorted) {
+            b.append(b.length() == 0 ? "" : ",").append(((com.app.mlounge.data.remote.model.ChqStream) ((kotlin.Pair) p).getFirst()).g());
+        }
+        return b.toString();
+    }
+
+    /** The Sources list order (SourceHealth.sorted, fed real check results) and its item keys. */
+    static void sortTests(OkHttpClient c) {
+        List<Object> list = new ArrayList<>(Arrays.asList(
+                source("dead", "/gone/s1.mkv", "1080p", false),
+                source("slow", "/crawl/s2.mkv", "1080p", false),
+                source("torrent", null, "1080p", true),
+                source("good", "/ok/s3.mkv", "1080p", false),
+                source("ok", "/crawl/s4.mkv", "480p", false),
+                source("good2", "/ok/s5.mkv", "720p", false)));
+        String[] labels = new String[list.size()];
+        for (int i = 0; i < labels.length; i++) {
+            com.app.mlounge.data.remote.model.ChqStream s =
+                    (com.app.mlounge.data.remote.model.ChqStream) ((kotlin.Pair) list.get(i)).getFirst();
+            labels[i] = Boolean.TRUE.equals(s.n()) ? SourceHealth.label(s)
+                    : SourceHealth.check(c, s.m(), null, s.h(), s.k()).label();
+        }
+        List sorted = SourceHealth.sorted(list, labels);
+        check("S1 best first, equal ratings in the app's order, broken last",
+                names(sorted).equals("good,good2,ok,torrent,slow,dead"), names(sorted));
+
+        Function2<Object, Object, Object> appKey = (i, p) -> i + "_" + ((com.app.mlounge.data.remote.model.ChqStream) ((kotlin.Pair) p).getFirst()).g();
+        kotlin.jvm.functions.Function1 keys = (kotlin.jvm.functions.Function1) SourceHealth.keys("app", appKey, sorted);
+        List<Object> got = new ArrayList<>();
+        for (int i = 0; i < sorted.size(); i++) {
+            got.add(keys.invoke(i));
+        }
+        check("S2 each row keeps the key it had before sorting",
+                got.equals(Arrays.asList("3_good", "5_good2", "4_ok", "2_torrent", "1_slow", "0_dead"))
+                        && new HashSet<>(got).size() == got.size(), got.toString());
+        check("S3 an unsorted list keeps the app's keys", "app".equals(SourceHealth.keys("app", appKey, list)), "unchanged");
+        List one = Collections.singletonList(list.get(0));
+        check("S4 a list of one is passed through", SourceHealth.sortPairs(one) == one, "same list");
     }
 
     /** A provider that delays `ms` (returning delay's Unit), or answers "fast" when ms == 0. */

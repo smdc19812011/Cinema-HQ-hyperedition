@@ -4,7 +4,7 @@ An unofficial build of Cinema HQ v9.1 that fixes the stalls when you rewind, fas
 captions or change audio language. It's for personal use: it isn't from or endorsed by
 Inside4ndroid, and it's signed with a different key from the official app.
 
-**[`CinemaHQ-v9.1-streamfix.apk`](CinemaHQ-v9.1-streamfix.apk)** (v3)
+**[`CinemaHQ-v9.1-streamfix.apk`](CinemaHQ-v9.1-streamfix.apk)** (v4)
 
 ## Why playback stalled
 
@@ -64,9 +64,15 @@ Inside4ndroid, and it's signed with a different key from the official app.
   The speed a quality needs is taken as 20 Mbps for 4K, 12 for 1440p, 8 for 1080p, 4 for 720p,
   2 for 480p and below, and 5 when unknown. For HLS the test follows the playlist to the
   highest-quality variant, uses its declared bitrate and times its first segment.
+- The list sorts itself by that line (v4): 🟢 Good first, then 🟢 Responding, 🟡 OK, 🟡 Slow to
+  respond, sources still being checked and torrents, 🟠 Slow, and 🔴 Not working last. Sources
+  with the same rating keep the app's order. The list re-sorts each time a check finishes, so rows
+  move while checks run. A row that moves keeps its identity, so the TV remote's focus stays on
+  it.
 - The test uses the player's own request settings (user agent, referer, cookies), reads up to
-  1 MB per source (stopping after 4 s), and runs 4 at a time. Results are kept for 10 minutes.
-  On a metered connection, a list of 30 sources costs up to about 30 MB.
+  1 MB per source (stopping after 4 s), and runs 4 at a time. To sort, every non-torrent source
+  in the list gets checked, not only the ones on screen. Results are kept for 10 minutes. On a
+  metered connection, a list of 30 sources costs up to about 30 MB.
 - The speed is measured over one connection. The streaming engine plays large files over up to
   3, so a 🟠 file source can still play smoothly.
 - Provider search ran only 4 providers at a time, and a provider that never answered held its
@@ -102,7 +108,7 @@ Inside4ndroid, and it's signed with a different key from the official app.
 | Memory cap | peak 24 MB of a 24 MB budget |
 
 `test/HealthTest.java` runs the source check and the provider time limit against the same test
-server. All 11 tests pass:
+server. All 15 tests pass:
 
 | Test | Result |
 |---|---|
@@ -114,6 +120,10 @@ server. All 11 tests pass:
 | HLS master playlist → 6 Mbps variant → segment | 🟢 Good |
 | Nothing listening | 🔴 Not working · connection refused |
 | Embed page | 🟢 Responding |
+| Sorting 6 real check results | Good, Good, OK, torrent, Slow, dead link; equal ratings in the app's order |
+| Item keys after sorting | each row keeps its original key, none repeated |
+| List that wasn't sorted | app's own keys used |
+| List of one source | passed through unchanged |
 | Provider that answers at once | result passed through |
 | Provider that never answers | cut off with no results at the limit |
 | Provider that pauses, then answers in time | result passed through |

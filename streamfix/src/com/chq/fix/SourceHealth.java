@@ -3,13 +3,18 @@ package com.chq.fix;
 import android.util.Log;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.AbstractList;
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import kotlin.jvm.functions.Function1;
+import kotlin.jvm.functions.Function2;
 import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -19,7 +24,8 @@ import okhttp3.ResponseBody;
 /**
  * Health line under each entry in the Sources list: does the link answer, how fast, and is the
  * measured speed enough for its quality. Rows ask for their label while they're on screen
- * (hooked into the row composable in bc.l); the first ask starts a background check and the row
+ * (hooked into the row composable in bc.l), and the list asks for all of them to sort itself
+ * (j8.l); the first ask starts a background check and the row
  * shows "Checking…" until the result lands in a Compose state, which redraws it.
  *
  * Checks use the player's own per-stream HTTP client (ec.a1.b), so they send the same
@@ -93,6 +99,117 @@ public final class SourceHealth {
             return v instanceof String ? (String) v : CHECKING;
         } catch (Throwable t) {
             return ""; // a health line must never break the source list
+        }
+    }
+
+    /**
+     * The Sources list, best first. Patched in where the list is handed to its LazyColumn (j8.l).
+     * That code runs inside Compose's derived state, so reading each row's health state here makes
+     * the list re-sort by itself whenever a check finishes. Rows with the same rating keep the
+     * app's order. Asking for every label also starts checks for rows that aren't on screen yet.
+     */
+    public static List sortPairs(List pairs) {
+        try {
+            int n = pairs == null ? 0 : pairs.size();
+            if (n < 2) {
+                return pairs;
+            }
+            String[] labels = new String[n];
+            for (int i = 0; i < n; i++) {
+                Object p = pairs.get(i);
+                labels[i] = p instanceof kotlin.Pair ? label(((kotlin.Pair) p).getFirst()) : "";
+            }
+            return sorted(pairs, labels);
+        } catch (Throwable t) {
+            return pairs; // sorting must never break the source list
+        }
+    }
+
+    /** {@code pairs} ordered by the rating in {@code labels} (same positions); stable. */
+    static List sorted(List pairs, String[] labels) {
+        int n = labels.length;
+        final int[] rank = new int[n];
+        Integer[] order = new Integer[n];
+        for (int i = 0; i < n; i++) {
+            rank[i] = rank(labels[i]);
+            order[i] = i;
+        }
+        Arrays.sort(order, (a, b) -> Integer.compare(rank[a], rank[b])); // stable
+        int[] orig = new int[n];
+        for (int i = 0; i < n; i++) {
+            orig[i] = order[i];
+        }
+        return new Sorted(pairs, orig);
+    }
+
+    /** 0 = best. Unchecked rows (still checking, torrents) sit between usable and slow ones. */
+    static int rank(String label) {
+        if (label.startsWith("🟢 Good")) {
+            return 0;
+        }
+        if (label.startsWith("🟢")) {
+            return 1; // responding (embed)
+        }
+        if (label.startsWith("🟡 OK")) {
+            return 2;
+        }
+        if (label.startsWith("🟡")) {
+            return 3; // slow to respond (embed)
+        }
+        if (label.startsWith("🟠")) {
+            return 5;
+        }
+        if (label.startsWith("🔴")) {
+            return 6;
+        }
+        return 4;
+    }
+
+    /**
+     * Item keys for the sorted list. The app's key includes the row's position, so a re-sort would
+     * look like new rows and drop the TV remote's focus. This keys each row by its position in the
+     * unsorted list instead, which doesn't change when the row moves.
+     */
+    public static Object keys(Object appKeys, Object keyOfIndexAndItem, List list) {
+        if (list instanceof Sorted && keyOfIndexAndItem instanceof Function2) {
+            return new Key((Function2) keyOfIndexAndItem, (Sorted) list);
+        }
+        return appKeys;
+    }
+
+    static final class Sorted extends AbstractList<Object> {
+        final List source;
+        final int[] orig;
+
+        Sorted(List source, int[] orig) {
+            this.source = source;
+            this.orig = orig;
+        }
+
+        @Override
+        public Object get(int i) {
+            return source.get(orig[i]);
+        }
+
+        @Override
+        public int size() {
+            return orig.length;
+        }
+    }
+
+    static final class Key implements Function1<Object, Object> {
+        private final Function2 keyOf;
+        private final Sorted list;
+
+        Key(Function2 keyOf, Sorted list) {
+            this.keyOf = keyOf;
+            this.list = list;
+        }
+
+        @Override
+        public Object invoke(Object index) {
+            int i = ((Number) index).intValue();
+            return keyOf.invoke(Integer.valueOf(list.orig[i]), list.get(i));
         }
     }
 

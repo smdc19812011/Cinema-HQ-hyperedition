@@ -179,6 +179,25 @@ def provider_concurrency(s):
     return s[:i] + "    const/16 v3, 0xa\n" + s[i + len(old):]
 
 
+def source_sort(s):
+    """Sources LazyColumn content (j8.l, the branch that builds jc.h rows): hand it the list sorted
+    by health (com.chq.fix.SourceHealth.sortPairs) and item keys that survive the re-sort."""
+    load = "    iget-object v2, p0, Lj8/l;->c:Ljava/util/List;\n"
+    i = s.index(load)
+    assert "Ljava/util/List;->size()I" in s[i:i + 200]
+    s = (s[:i + len(load)]
+         + "\n    invoke-static {v2}, Lcom/chq/fix/SourceHealth;->sortPairs(Ljava/util/List;)Ljava/util/List;\n"
+         + "\n    move-result-object v2\n" + s[i + len(load):])
+    keys = "    invoke-direct {v4, v5, v1, v2}, Lac/e0;-><init>(ILjava/lang/Object;Ljava/lang/Object;)V\n"
+    j = s.index(keys, i)
+    assert "Ljc/h;-><init>(Ljava/util/List;ZLoc/u2;)V" in s[j:j + 1200]
+    return (s[:j + len(keys)]
+            + "\n    invoke-static {v4, v1, v2}, Lcom/chq/fix/SourceHealth;->keys(Ljava/lang/Object;"
+              "Ljava/lang/Object;Ljava/util/List;)Ljava/lang/Object;\n"
+            + "\n    move-result-object v4\n"
+            + "\n    check-cast v4, Lkotlin/jvm/functions/Function1;\n" + s[j + len(keys):])
+
+
 PROVIDER_CALL = ("Lcom/app/mlounge/data/providers/x;->a(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;"
                  "Ljava/lang/Integer;Lkotlin/coroutines/jvm/internal/ContinuationImpl;)Ljava/lang/Object;")
 
@@ -207,6 +226,7 @@ def main():
     edit(root, "ec/c.smali", seekbar_drag)
     edit(root, "ec/r0.smali", seekbar_idle_timer)
     edit(root, "bc/l.smali", source_health_line)
+    edit(root, "j8/l.smali", source_sort)
     edit(root, "lb/v.smali", provider_concurrency)
     for rel in ("lb/p.smali", "lb/k.smali", "lb/n.smali", "bb/t.smali", "androidx/lifecycle/i0.smali"):
         edit(root, rel, provider_time_limit)
