@@ -4,7 +4,7 @@ An unofficial build of Cinema HQ v9.1 that fixes the stalls when you rewind, fas
 captions or change audio language. It's for personal use: it isn't from or endorsed by
 Inside4ndroid, and it's signed with a different key from the official app.
 
-**[`CinemaHQ-v9.1-streamfix.apk`](CinemaHQ-v9.1-streamfix.apk)** (v2)
+**[`CinemaHQ-v9.1-streamfix.apk`](CinemaHQ-v9.1-streamfix.apk)** (v3)
 
 ## Why playback stalled
 
@@ -46,6 +46,33 @@ Inside4ndroid, and it's signed with a different key from the official app.
 - Rapid subtitle-delay taps cause one reload instead of one per tap.
 - Movie and TV streams get 6 automatic retries instead of 3.
 
+**Source list and provider search** (v3):
+
+- Each source in the list gets a line showing whether its link works and whether it's fast
+  enough for its quality:
+
+  | Line | Meaning |
+  |---|---|
+  | ⚪ Checking… | test still running |
+  | 🟢 Good · 320 ms · 18 Mbps | first byte within 2 s and at least 1.5× the speed the quality needs |
+  | 🟡 OK | fast enough, with little to spare |
+  | 🟠 Slow, may buffer | slower than the quality needs |
+  | 🔴 Not working · reason | dead link, HTTP error, timeout, or the host returned a web page instead of video |
+  | 🟢 Responding / 🟡 Slow to respond | embed or DASH links: only checks that the server answers |
+  | ⚪ Torrent · not checked here | torrents aren't tested |
+
+  The speed a quality needs is taken as 20 Mbps for 4K, 12 for 1440p, 8 for 1080p, 4 for 720p,
+  2 for 480p and below, and 5 when unknown. For HLS the test follows the playlist to the
+  highest-quality variant, uses its declared bitrate and times its first segment.
+- The test uses the player's own request settings (user agent, referer, cookies), reads up to
+  1 MB per source (stopping after 4 s), and runs 4 at a time. Results are kept for 10 minutes.
+  On a metered connection, a list of 30 sources costs up to about 30 MB.
+- The speed is measured over one connection. The streaming engine plays large files over up to
+  3, so a 🟠 file source can still play smoothly.
+- Provider search ran only 4 providers at a time, and a provider that never answered held its
+  slot for up to 2 minutes. Now 10 run at once and each gets 30 s; one that takes longer counts
+  as finding nothing. Results from fast providers still appear as they arrive.
+
 **Not fixed:**
 
 - An expired debrid link still ends playback.
@@ -74,6 +101,23 @@ Inside4ndroid, and it's signed with a different key from the official app.
 | 20-minute window | prefetched the full window; rewind into data evicted from RAM came from disk with 0 network requests |
 | Memory cap | peak 24 MB of a 24 MB budget |
 
+`test/HealthTest.java` runs the source check and the provider time limit against the same test
+server. All 11 tests pass:
+
+| Test | Result |
+|---|---|
+| Fast direct file, 1080p | 🟢 Good |
+| 2 Mbps host, 1080p file | 🟠 Slow, may buffer |
+| 2 Mbps host, 480p file | 🟡 OK |
+| Dead link | 🔴 Not working · HTTP 404 |
+| File host returns a web page | 🔴 Not working · web page, not video |
+| HLS master playlist → 6 Mbps variant → segment | 🟢 Good |
+| Nothing listening | 🔴 Not working · connection refused |
+| Embed page | 🟢 Responding |
+| Provider that answers at once | result passed through |
+| Provider that never answers | cut off with no results at the limit |
+| Provider that pauses, then answers in time | result passed through |
+
 `test/Verify.java` type-checks every patched method in the built APK (converted with dex2jar),
 a check like the one Android runs when it loads the app. All patched code passes.
 
@@ -82,7 +126,7 @@ hasn't been run on a device.
 
 ## Installing
 
-- **Updating from the first streamfix build:** install over it. It's signed with the same key, so
+- **Updating from an earlier streamfix build:** install over it. It's signed with the same key, so
   your settings stay.
 - **Coming from the official app:**
   1. Uninstall it first. Android won't install a build signed with a different key over it, so
@@ -95,10 +139,12 @@ Push notifications may stop working because Firebase checks the app signature.
 To watch the engine while playing something:
 
 ```bash
-adb logcat -s CHQ-Parallel
+adb logcat -s CHQ-Parallel CHQ-Health CHQ-Providers
 ```
 
-It logs the buffer window size, host connection limits, stalls and retries.
+`CHQ-Parallel` logs the buffer window size, host connection limits, stalls and retries.
+`CHQ-Health` logs each source check, and `CHQ-Providers` logs how long each provider took and
+which ones were cut off.
 
 ## Rebuilding
 

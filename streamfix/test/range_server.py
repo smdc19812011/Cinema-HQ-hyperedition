@@ -7,6 +7,10 @@ Paths: /<mode>/<name>, where mode is one of
   slow    - like ok, throttled to SLOW_BPS per connection (models a debrid CDN)
   small   - a 1 MB file
   limit2  - like slow, but answers 403 while 2 other requests are in flight (debrid connection cap)
+  crawl   - like slow, but 256 KB/s (2 Mbps)
+  gone    - 404 for everything
+  html    - 200 with an HTML page, as a dead file host often answers
+  /hls/master.m3u8 -> low.m3u8 (2 Mbps) / high.m3u8 (6 Mbps) -> seg0.ts (1 MB, 4 MB/s)
   stall   - like slow, but the first request at 4 MB and at 12 MB send 64 KB and then hang
 GET /stats returns the number of media requests served so far; /reset zeroes it.
 """
@@ -49,6 +53,26 @@ class H(BaseHTTPRequestHandler):
             return self._send(200, b"0")
         parts = self.path.split("/")
         mode = parts[1] if len(parts) > 2 else "ok"
+        if mode == "gone":
+            return self._send(404, b"not found")
+        if mode == "html":
+            return self._send(200, b"<html><body>File removed</body></html>", "text/html; charset=utf-8")
+        if mode == "hls":
+            name = parts[2]
+            pl = "application/vnd.apple.mpegurl"
+            if name == "master.m3u8":
+                return self._send(200, b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2000000\nlow.m3u8\n"
+                                  b"#EXT-X-STREAM-INF:BANDWIDTH=6000000,RESOLUTION=1920x1080\nhigh.m3u8\n", pl)
+            if name.endswith(".m3u8"):
+                return self._send(200, b"#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4.0,\nseg0.ts\n#EXT-X-ENDLIST\n", pl)
+            self.send_response(200)
+            self.send_header("Content-Type", "video/mp2t")
+            self.send_header("Content-Length", str(1 << 20))
+            self.end_headers()
+            for i in range(0, 1 << 20, 65536):
+                self.wfile.write(BIG[i:i + 65536])
+                time.sleep(65536 / SLOW_BPS)
+            return
         data = SMALL if mode == "small" else BIG
         with lock:
             count += 1
@@ -105,6 +129,11 @@ class H(BaseHTTPRequestHandler):
             self.wfile.write(body[: 64 * 1024])
             self.wfile.flush()
             time.sleep(120)
+            return
+        if mode == "crawl":
+            for i in range(0, len(body), 16384):
+                self.wfile.write(body[i : i + 16384])
+                time.sleep(16384 / (256 * 1024))
             return
         if mode in ("slow", "stall"):
             step = 64 * 1024

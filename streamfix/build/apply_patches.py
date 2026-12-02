@@ -152,6 +152,48 @@ def seekbar_idle_timer(s):
     return s.replace(anchor, hook)
 
 
+TEXT_CALL = ("invoke-static/range {v43 .. v63}, Ly0/a6;->b(Ljava/lang/String;Lp1/r;JJLd3/k;JLk3/k;JIZIIL"
+             "z2/n0;Lb1/u;III)V\n")
+
+
+def source_health_line(s):
+    """Source row (bc.l): under the source name, a second Text with the same style showing
+    com.chq.fix.SourceHealth's label. v35 holds the row's ChqStream; v43 (the text argument) is
+    reassigned before its next read, so it can be reused for the extra call."""
+    i = s.index("    const v8, 0x7f120391\n")  # R.string.src_unknown_source, the name fallback
+    j = s.index("    " + TEXT_CALL, i)
+    assert j - i < 6000 and "Lcom/app/mlounge/data/remote/model/ChqStream;->g()" in s[i - 1500:i]
+    k = j + len("    " + TEXT_CALL)
+    after = s[k:k + 8000]
+    assert after.index("move-result-object v43") < after.index("v43, :cond")
+    extra = ("\n    invoke-static/range {v35 .. v35}, Lcom/chq/fix/SourceHealth;->label(Ljava/lang/Object;)"
+             "Ljava/lang/String;\n\n    move-result-object v43\n\n    " + TEXT_CALL)
+    return s[:k] + extra + s[k:]
+
+
+def provider_concurrency(s):
+    """Provider repository (lb.v): run 10 provider searches at once instead of 4."""
+    old = "    const/4 v3, 0x4\n"
+    i = s.index(old)
+    assert "Lkotlinx/coroutines/sync/SemaphoreKt;->Semaphore$default" in s[i:i + 400]
+    return s[:i] + "    const/16 v3, 0xa\n" + s[i + len(old):]
+
+
+PROVIDER_CALL = ("Lcom/app/mlounge/data/providers/x;->a(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;"
+                 "Ljava/lang/Integer;Lkotlin/coroutines/jvm/internal/ContinuationImpl;)Ljava/lang/Object;")
+
+
+def provider_time_limit(s):
+    """Every provider search goes through com.chq.fix.ProviderTimer.a(provider, ...), which gives up
+    after 30 s. Same registers: the static helper takes the provider as its first argument."""
+    pat = re.compile(r"invoke-interface/range \{(v\d+) \.\. (v\d+)\}, " + re.escape(PROVIDER_CALL))
+    assert pat.search(s)
+    return pat.sub(lambda m: "invoke-static/range {%s .. %s}, Lcom/chq/fix/ProviderTimer;->a("
+                   "Lcom/app/mlounge/data/providers/x;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;"
+                   "Ljava/lang/Integer;Lkotlin/coroutines/jvm/internal/ContinuationImpl;)Ljava/lang/Object;"
+                   % (m.group(1), m.group(2)), s)
+
+
 def main():
     root = sys.argv[1]
     for rel in ("ec/k1.smali", "ec/e1.smali", "ec/a1.smali"):
@@ -164,6 +206,10 @@ def main():
     edit(root, "ec/r1.smali", duration_hook)
     edit(root, "ec/c.smali", seekbar_drag)
     edit(root, "ec/r0.smali", seekbar_idle_timer)
+    edit(root, "bc/l.smali", source_health_line)
+    edit(root, "lb/v.smali", provider_concurrency)
+    for rel in ("lb/p.smali", "lb/k.smali", "lb/n.smali", "bb/t.smali", "androidx/lifecycle/i0.smali"):
+        edit(root, rel, provider_time_limit)
 
 
 if __name__ == "__main__":
