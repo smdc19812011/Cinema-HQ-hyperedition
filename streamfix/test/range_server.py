@@ -6,6 +6,8 @@ Paths: /<mode>/<name>, where mode is one of
   flaky   - like ok, but ~20% of responses are 503 or drop the connection mid-body
   slow    - like ok, throttled to SLOW_BPS per connection (models a debrid CDN)
   small   - a 1 MB file
+  limit2  - like slow, but answers 403 while 2 other requests are in flight (debrid connection cap)
+  stall   - like slow, but the first request at 4 MB and at 12 MB send 64 KB and then hang
 GET /stats returns the number of media requests served so far; /reset zeroes it.
 """
 import os
@@ -23,6 +25,8 @@ lock = threading.Lock()
 count = 0
 starts = []
 rng = random.Random(7)
+inflight = {}
+stalled = set()
 
 
 class H(BaseHTTPRequestHandler):
@@ -64,6 +68,19 @@ class H(BaseHTTPRequestHandler):
             self.end_headers()
             return
         body = data[start : end + 1]
+        if mode == "limit2":
+            with lock:
+                if inflight.get(mode, 0) >= 2:
+                    return self._send(403, b"too many connections")
+                inflight[mode] = inflight.get(mode, 0) + 1
+            try:
+                return self._body(start, end, data, body, "slow")
+            finally:
+                with lock:
+                    inflight[mode] -= 1
+        return self._body(start, end, data, body, mode)
+
+    def _body(self, start, end, data, body, mode):
         if mode == "flaky":
             r = rng.random()
             if r < 0.10:
@@ -79,7 +96,17 @@ class H(BaseHTTPRequestHandler):
             self.wfile.flush()
             self.close_connection = True
             return
-        if mode == "slow":
+        first = False
+        if mode == "stall" and start in (4 << 20, 12 << 20):
+            with lock:
+                first = start not in stalled
+                stalled.add(start)
+        if first:
+            self.wfile.write(body[: 64 * 1024])
+            self.wfile.flush()
+            time.sleep(120)
+            return
+        if mode in ("slow", "stall"):
             step = 64 * 1024
             for i in range(0, len(body), step):
                 self.wfile.write(body[i : i + step])

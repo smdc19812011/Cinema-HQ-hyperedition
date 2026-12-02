@@ -36,7 +36,12 @@ public class EngineTest {
         interrupt("8 interrupted read during a seek", factory, "/slow/g.mkv");
         throughput("9 throughput on a throttled host (4 MB/s per connection)", factory, client);
 
-        memoryBound("10 RAM stays within budget");
+        seekLatency("10 far seek while prefetching on a throttled host", factory, "/slow/j.mkv");
+        sequential("11 host that stalls connections mid-body", factory, "/stall/k.mkv", 24L << 20);
+        sequential("12 host capped at 2 connections (403 on the 3rd)", factory, "/limit2/l.mkv", 24L << 20);
+        seekLatency("13 far seek on the 2-connection host", factory, "/limit2/m.mkv");
+        diskWindow("14 20-minute window: prefetch ahead, keep history on disk", factory, "/ok/w.mkv");
+        memoryBound("15 RAM stays within budget");
         System.out.println(failures == 0 ? "ALL TESTS PASSED" : failures + " TEST(S) FAILED");
         System.exit(failures == 0 ? 0 : 1);
     }
@@ -80,14 +85,19 @@ public class EngineTest {
         if (!ok) failures++;
     }
 
-    static void sequential(String name, x5.g factory, String path) {
+    static void sequential(String name, x5.g factory, String path) { sequential(name, factory, path, -1); }
+
+    static void sequential(String name, x5.g factory, String path, long len) {
         try {
             long t0 = System.nanoTime();
             byte[] out = new byte[ref.length];
-            long got = readRange(factory, path, 0, -1, out);
+            long got = readRange(factory, path, 0, len, out);
             double s = (System.nanoTime() - t0) / 1e9;
-            check(name, got == ref.length && Arrays.equals(out, ref),
-                    String.format("%d MB in %.2fs", got >> 20, s));
+            int want = len == -1 ? ref.length : (int) len;
+            boolean strict = path.startsWith("/stall") || path.startsWith("/limit2");
+            check(name, got == want && (!strict || (retries == 0 && s < 20)) && Arrays.equals(out, 0, want, ref, 0, want),
+                    String.format("%d MB in %.2fs, %d loader-style retries", got >> 20, s, retries));
+            retries = 0;
         } catch (Exception e) {
             check(name, false, e.toString());
         }
@@ -182,6 +192,88 @@ public class EngineTest {
                     String.valueOf(err.get()));
         } catch (Exception e) {
             check(name, false, e.toString());
+        }
+    }
+
+    /**
+     * Plays 6 MB, then jumps 40 MB ahead the way ExoPlayer does on a seek: closes the source and
+     * opens a new one at the target. Measures time to the first 512 KB at the new position.
+     * The app shows "Seeking Unstable" if the player isn't READY 15 s after a seek.
+     */
+    static void seekLatency(String name, x5.g factory, String path) {
+        try {
+            byte[] out = new byte[ref.length];
+            readRange(factory, path, 0, 6L << 20, out);
+            long target = 46L << 20;
+            long t0 = System.nanoTime();
+            long got = readRange(factory, path, target, 512 << 10, out);
+            double ms = (System.nanoTime() - t0) / 1e6;
+            boolean same = Arrays.equals(Arrays.copyOfRange(out, (int) target, (int) target + (512 << 10)),
+                    Arrays.copyOfRange(ref, (int) target, (int) target + (512 << 10)));
+            check(name, got == (512 << 10) && same && ms < 3000 && retries == 0,
+                    String.format("first 512 KB after the seek in %.0f ms, %d loader-style retries", ms, retries));
+            retries = 0;
+        } catch (Exception e) {
+            check(name, false, e.toString());
+        }
+    }
+
+    static java.util.List<Long> starts() throws Exception {
+        java.util.List<Long> out = new java.util.ArrayList<>();
+        String st = get("/starts");
+        for (String x : st.isEmpty() ? new String[0] : st.split(",")) out.add(Long.parseLong(x));
+        return out;
+    }
+
+    /**
+     * Duration chosen so 20 minutes of video = 24 MB (12 chunks). Plays from 0 with the source
+     * held open like ExoPlayer does, then checks that the engine fetched the window ahead, and
+     * that after playing on to 30 MB a rewind to 8 MB (evicted from RAM) needs no network.
+     */
+    static void diskWindow(String name, x5.g factory, String path) {
+        x5.h src = factory.a();
+        try {
+            long chunk = 2 << 20;
+            long durationMs = (long) (ref.length / (24.0 * (1 << 20)) * 20 * 60_000);
+            get("/reset");
+            src.s(spec(path, 0, -1));
+            byte[] buf = new byte[64 * 1024];
+            byte[] out = new byte[ref.length];
+            long pos = 0;
+            while (pos < (1 << 20)) {
+                int r = src.read(buf, 0, buf.length);
+                System.arraycopy(buf, 0, out, (int) pos, r);
+                pos += r;
+            }
+            com.chq.fix.StreamWindow.onDuration(durationMs);
+            long maxStart = 0;
+            for (int i = 0; i < 100 && maxStart < 12 * chunk; i++) {
+                Thread.sleep(100);
+                for (long st : starts()) maxStart = Math.max(maxStart, st);
+            }
+            boolean ahead = maxStart >= 12 * chunk;
+            while (pos < (30L << 20)) {
+                int r = src.read(buf, 0, buf.length);
+                System.arraycopy(buf, 0, out, (int) pos, r);
+                pos += r;
+            }
+            Thread.sleep(1500); // let prefetch around 30 MB settle and push old chunks out of RAM
+            get("/reset");
+            long t0 = System.nanoTime();
+            long got = readRange(factory, path, 8L << 20, 4L << 20, out);
+            double ms = (System.nanoTime() - t0) / 1e6;
+            long refetched = 0;
+            for (long st : starts()) if (st >= (8L << 20) && st < (12L << 20)) refetched++;
+            boolean same = Arrays.equals(out, 0, (int) pos, ref, 0, (int) pos)
+                    && Arrays.equals(Arrays.copyOfRange(out, 8 << 20, 12 << 20), Arrays.copyOfRange(ref, 8 << 20, 12 << 20));
+            java.io.File f = new java.io.File(System.getProperty("java.io.tmpdir"), "chq-stream-buffer.bin");
+            check(name, ahead && got == (4L << 20) && refetched == 0 && same && f.length() > 0,
+                    String.format("fetched ahead to %d MB, rewind to 8 MB: %d requests, %.1f ms, disk file %d MB",
+                            maxStart >> 20, refetched, ms, f.length() >> 20));
+        } catch (Exception e) {
+            check(name, false, e.toString());
+        } finally {
+            try { src.close(); } catch (Exception ignored) { }
         }
     }
 

@@ -79,6 +79,79 @@ def subtitle_delay_debounce(s):
     return s[:g] + check + s[g + len(anchor):]
 
 
+def method_span(s, header):
+    """(start, end) of the method whose .method line is exactly `header`."""
+    i = s.index(header + "\n")
+    assert s.count(header + "\n") == 1, header
+    return i, s.index(".end method", i) + len(".end method")
+
+
+def bypass_disk_cache(s):
+    """a1.e built a CacheDataSource over a 1.5 GB disk SimpleCache ("google_cdn_cache") for the
+    biggest files. Every read then went through synchronous disk writes and cache-span lookups.
+    The engine now keeps its own RAM + disk buffer, so return the plain DefaultDataSource."""
+    i, j = method_span(s, ".method public final e(Landroid/content/Context;Lokhttp3/OkHttpClient;)Lx5/m;")
+    assert "google_cdn_cache" in s[i:j]
+    body = (".method public final e(Landroid/content/Context;Lokhttp3/OkHttpClient;)Lx5/m;\n"
+            "    .locals 1\n\n"
+            "    new-instance v0, " + FACTORY + "\n\n"
+            "    invoke-direct {v0, p2}, " + FACTORY + "-><init>(Lokhttp3/OkHttpClient;)V\n\n"
+            "    new-instance p2, Lx5/m;\n\n"
+            "    invoke-direct {p2, p1, v0}, Lx5/m;-><init>(Landroid/content/Context;Lx5/g;)V\n\n"
+            "    return-object p2\n"
+            ".end method")
+    return s[:i] + body + s[j:]
+
+
+def duration_hook(s):
+    """onPlaybackStateChanged: on STATE_READY, pass the video duration to the 20-minute buffer."""
+    i, j = method_span(s, ".method public final i(I)V")
+    anchor = "    move/from16 v1, p1\n"
+    k = s.index(anchor, i)
+    assert k < j and s.index("iget-object v2, v0, Lec/r1;->a:Lec/t1;", k) < j
+    hook = (anchor + "\n    const/4 v2, 0x3\n\n    if-ne v1, v2, :chq_not_ready\n\n"
+            "    iget-object v2, v0, Lec/r1;->a:Lec/t1;\n\n"
+            "    invoke-static {v2}, Lcom/chq/fix/StreamWindow;->onReady(Lec/t1;)V\n\n"
+            "    :chq_not_ready\n")
+    return s[:k] + hook + s[k + len(anchor):]
+
+
+def seekbar_drag(s):
+    """Seek bar (ec.c.l): swap the tap-only pointer handler for com.chq.fix.Scrub's drag handler,
+    and record the play position for mouse-wheel scrubbing. At :goto_17 the bar's scrub flag
+    (b1.g1) is in v19 and its scrub fraction (b1.m1) in v26 on every path."""
+    i, j = method_span(s, ".method public static final l(JJJZLkotlin/jvm/functions/Function1;"
+                          "Lkotlin/jvm/functions/Function0;Lb1/u;I)V")
+    m = s[i:j]
+    assert m.count("    .locals 31\n") == 1
+    m = m.replace("    .locals 31\n", "    .locals 34\n")
+    cast = "    check-cast v4, Landroidx/compose/ui/input/pointer/PointerInputEventHandler;\n"
+    k = m.index(cast)
+    assert m.count(cast) == 1 and ":goto_17" in m[k - 120:k]
+    k += len(cast)
+    m = m[:k] + ("\n    move-object/from16 v31, v4\n\n    move-object/from16 v32, v19\n\n"
+                 "    move-object/from16 v33, v26\n\n"
+                 "    invoke-static/range {v31 .. v33}, Lcom/chq/fix/Scrub;->wrap(Ljava/lang/Object;"
+                 "Ljava/lang/Object;Ljava/lang/Object;)Landroidx/compose/ui/input/pointer/PointerInputEventHandler;\n\n"
+                 "    move-result-object v4\n") + m[k:]
+    u0 = ("    invoke-direct/range {v3 .. v11}, Lec/u0;-><init>(ZLkotlin/jvm/functions/Function0;FJ"
+          "Lkotlin/jvm/functions/Function1;Lb1/g1;Lb1/m1;)V\n")
+    assert m.count(u0) == 1
+    m = m.replace(u0, u0 + "\n    invoke-static {v10, v6}, Lcom/chq/fix/Scrub;->position(Ljava/lang/Object;F)V\n")
+    return s[:i] + m + s[j:]
+
+
+def seekbar_idle_timer(s):
+    """ec.r0 seeks 1 s after the scrub position stops changing (made for the D-pad). Hold off
+    while a finger is still on the bar; the drag handler seeks on release."""
+    anchor = "    :goto_0\n    iget-object p1, p0, Lec/r0;->w:Lb1/m1;\n"
+    assert s.count(anchor) == 1
+    hook = ("    :goto_0\n    invoke-static {}, Lcom/chq/fix/Scrub;->isTouching()Z\n\n    move-result v1\n\n"
+            "    if-eqz v1, :chq_seek\n\n    sget-object p1, Lkotlin/Unit;->INSTANCE:Lkotlin/Unit;\n\n"
+            "    return-object p1\n\n    :chq_seek\n    iget-object p1, p0, Lec/r0;->w:Lb1/m1;\n")
+    return s.replace(anchor, hook)
+
+
 def main():
     root = sys.argv[1]
     for rel in ("ec/k1.smali", "ec/e1.smali", "ec/a1.smali"):
@@ -87,6 +160,10 @@ def main():
     edit(root, "ec/a1.smali", progressive_retries_a1)
     edit(root, "ec/k1.smali", progressive_retries_k1)
     edit(root, "ec/q1.smali", subtitle_delay_debounce)
+    edit(root, "ec/a1.smali", bypass_disk_cache)
+    edit(root, "ec/r1.smali", duration_hook)
+    edit(root, "ec/c.smali", seekbar_drag)
+    edit(root, "ec/r0.smali", seekbar_idle_timer)
 
 
 if __name__ == "__main__":

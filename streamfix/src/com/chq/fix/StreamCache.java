@@ -24,6 +24,7 @@ import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import okhttp3.Call;
 import okhttp3.Headers;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -36,22 +37,38 @@ import okhttp3.ResponseBody;
  * a seek back into recently played data, or the full player rebuild the app does when a
  * downloaded subtitle is applied, is served from memory instead of the network.
  *
- * Locking: REGISTRY_LOCK is always taken before a cache's own monitor, never the reverse.
+ * Seek latency rules: when the read position jumps, downloads outside the new window are
+ * cancelled so their connections serve the new position at once; the chunk a reader is
+ * waiting on is cancelled and retried if it stalls; and the connection count never exceeds
+ * {@link #maxWorkers}, which drops when a host signals a connection limit.
+ *
+ * Buffer window: once the player reports the video's duration, the cache keeps up to
+ * {@link #WINDOW_MS} of video ahead of and behind the play position, sized from the file's
+ * average bitrate. Chunks spill from RAM to a {@link DiskStore} file in the app's cache dir;
+ * the window shrinks to fit when the device lacks the free space.
+ *
+ * Locking: REGISTRY_LOCK is taken before a cache's own monitor, and a cache's monitor before the
+ * DiskStore's, never the reverse.
  */
 final class StreamCache {
     static final String TAG = "CHQ-Parallel";
 
     static final int CHUNK = 2 * 1024 * 1024;
     static final int MAX_WORKERS = 3;
-    /** One extra connection is allowed for the chunk a reader is blocked on. */
-    static final int URGENT_EXTRA = 1;
     static final long MIN_PARALLEL_LENGTH = 8L * 1024 * 1024;
     static final long BUDGET;
     static final int AHEAD;
     static final int RETRIES = 4;
     static final long IDLE_RELEASE_MS = 30_000;
-    static final long STALL_TIMEOUT_MS = 90_000;
+    static final long READ_GIVE_UP_MS = 90_000;
+    /** No bytes for this long on the chunk a reader waits on: cancel and retry it. Doubles per repeat. */
+    static final long STALL_MS = Long.getLong("chq.stallMs", 8_000L);
+    static final long STALL_MAX_MS = 30_000;
     static final int HOST_SMALL_LIMIT = 3;
+    /** How much video to keep buffered on each side of the play position. */
+    static final long WINDOW_MS = 20L * 60_000;
+    /** Slots kept spare beyond the window, for in-flight chunks. */
+    static final int SLOT_MARGIN = MAX_WORKERS + 4;
 
     static {
         long max = Runtime.getRuntime().maxMemory();
@@ -92,7 +109,9 @@ final class StreamCache {
     private static final Map<String, Integer> HOST_SMALL = Collections.synchronizedMap(new HashMap<>());
     private static final ArrayDeque<byte[]> SPARE = new ArrayDeque<>();
 
-    static final int EMPTY = 0, LOADING = 1, DONE = 2, FAILED = 3;
+    /** ON_DISK: downloaded, no longer in RAM, readable from the disk slot. */
+    static final int EMPTY = 0, LOADING = 1, DONE = 2, FAILED = 3, ON_DISK = 4;
+    static final int NOT_CANCELLED = 0, CANCEL_STALE = 1, CANCEL_STALL = 2;
 
     static final class Chunk {
         final int index;
@@ -102,7 +121,18 @@ final class StreamCache {
         int filled;
         int state;
         IOException error;
+        /** Probe response that already carries this chunk's first bytes. */
         Response handoff;
+        Call handoffCall;
+        /** In-flight request, so a seek or stall can cancel it. */
+        Call call;
+        int cancel;
+        long lastProgress;
+        long stallMs = STALL_MS;
+        /** Disk slot holding a copy of this chunk, or -1. Valid once {@code onDisk}. */
+        int slot = -1;
+        boolean onDisk;
+        boolean writing;
 
         Chunk(int index, long start, int size) {
             this.index = index;
@@ -142,6 +172,17 @@ final class StreamCache {
     private long bytesHeld;
     private ScheduledFuture<?> idleTask;
 
+    private static volatile StreamCache lastActive;
+    private long durationMs;
+    private int aheadChunks = AHEAD;
+    private int backChunks;
+    private boolean windowFull;
+    /** Far-window scan resumes here; everything before it was already present. */
+    private int scanFrom = 1;
+    private DiskStore disk;
+    private final ArrayDeque<Integer> freeSlots = new ArrayDeque<>();
+    private final Set<Integer> diskResident = new HashSet<>();
+
     private StreamCache(OkHttpClient client, String key, Map<String, String> headers, long length,
                         String fetchUrl, Map responseHeaders) {
         this.client = client;
@@ -172,6 +213,7 @@ final class StreamCache {
         synchronized (REGISTRY_LOCK) {
             StreamCache c = REGISTRY.get(key);
             if (c != null && c.tryRetain()) {
+                lastActive = c;
                 return c;
             }
             if (c != null) {
@@ -191,6 +233,7 @@ final class StreamCache {
             REGISTRY.put(key, created);
             trimRegistry(created);
         }
+        lastActive = created;
         return created;
     }
 
@@ -217,9 +260,11 @@ final class StreamCache {
         }
         long pos = Math.max(0, spec.f);
         long chunkStart = (pos / CHUNK) * CHUNK;
+        Call call;
         Response resp;
         try {
-            resp = client.newCall(request(url, headers, chunkStart, chunkStart + CHUNK - 1)).execute();
+            call = client.newCall(request(url, headers, chunkStart, chunkStart + CHUNK - 1));
+            resp = call.execute();
         } catch (Exception e) { // execute() throws IOException at runtime; its throws clause is lost in the dex
             Log.d(TAG, "probe failed, using default source: " + e);
             return null;
@@ -258,13 +303,14 @@ final class StreamCache {
         }
         StreamCache c = new StreamCache(client, url, headers, total, resp.request().url().toString(),
                 headerMap(resp.headers()));
-        Log.d(TAG, "parallel streaming " + (total >> 20) + " MB with " + MAX_WORKERS
+        Log.d(TAG, "parallel streaming " + (total >> 20) + " MB with up to " + MAX_WORKERS
                 + " connections, RAM budget " + (BUDGET >> 20) + " MB");
         synchronized (c) {
             c.readers = 1;
             c.focus = (int) (chunkStart / CHUNK);
             Chunk first = c.chunk(c.focus);
             first.handoff = resp;
+            first.handoffCall = call;
             c.start(first);
             c.pump();
         }
@@ -313,9 +359,17 @@ final class StreamCache {
         int idx = (int) (pos / CHUNK);
         int inChunk = (int) (pos - (long) idx * CHUNK);
         synchronized (this) {
-            focus = idx;
+            if (focus != idx) {
+                boolean jump = idx < focus || idx > focus + 2;
+                focus = idx;
+                dirty();
+                if (jump) {
+                    cancelStale();
+                }
+            }
             pump();
-            long lastProgress = System.currentTimeMillis();
+            long waitStart = System.currentTimeMillis();
+            long lastProgress = waitStart;
             int lastFilled = -1;
             while (true) {
                 if (dead) {
@@ -325,10 +379,22 @@ final class StreamCache {
                     throw new IOException("server stopped honouring range requests");
                 }
                 Chunk c = chunks[idx];
+                long now = System.currentTimeMillis();
+                if (c != null && c.state == ON_DISK) {
+                    int n = Math.min(len, c.size - inChunk);
+                    if (disk != null && disk.read(this, (long) c.slot * CHUNK + inChunk, buf, off, n)) {
+                        return n;
+                    }
+                    loseDisk();
+                    continue;
+                }
                 if (c != null) {
                     if (c.data != null && c.filled > inChunk) {
                         int n = Math.min(len, c.filled - inChunk);
                         System.arraycopy(c.data, inChunk, buf, off, n);
+                        if (now - waitStart > 2000) {
+                            Log.d(TAG, "waited " + (now - waitStart) + " ms for chunk " + idx);
+                        }
                         return n;
                     }
                     if (c.state == FAILED) {
@@ -339,17 +405,26 @@ final class StreamCache {
                     }
                     if (c.filled != lastFilled) {
                         lastFilled = c.filled;
-                        lastProgress = System.currentTimeMillis();
+                        lastProgress = now;
+                    }
+                    if (c.state == LOADING && c.cancel == NOT_CANCELLED && c.call != null
+                            && now - c.lastProgress > c.stallMs) {
+                        // The connection serving the wanted data has gone quiet: drop it and
+                        // retry on a fresh one rather than waiting out the socket read timeout.
+                        Log.w(TAG, "chunk " + idx + " stalled " + (now - c.lastProgress) + " ms, retrying");
+                        c.stallMs = Math.min(STALL_MAX_MS, c.stallMs * 2);
+                        c.cancel = CANCEL_STALL;
+                        c.call.cancel();
                     }
                 }
                 if (c == null || c.state == EMPTY) {
                     pump();
                 }
-                if (System.currentTimeMillis() - lastProgress > STALL_TIMEOUT_MS) {
-                    throw new SocketTimeoutException("no data for " + STALL_TIMEOUT_MS / 1000 + "s");
+                if (now - lastProgress > READ_GIVE_UP_MS) {
+                    throw new SocketTimeoutException("no data for " + READ_GIVE_UP_MS / 1000 + "s");
                 }
                 try {
-                    wait(500);
+                    wait(250);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     throw new InterruptedIOException("read interrupted");
@@ -370,28 +445,112 @@ final class StreamCache {
         return c;
     }
 
+    private boolean inWindow(int i) {
+        return i >= focus - 1 && i <= focus + AHEAD;
+    }
+
+    /** Cancels downloads that are no longer near the read position, freeing their connections. */
+    private void cancelStale() {
+        for (Integer i : resident) {
+            Chunk c = chunks[i];
+            if (c.state == LOADING && c.cancel == NOT_CANCELLED && !inWindow(i)) {
+                c.cancel = CANCEL_STALE;
+                if (c.call != null) {
+                    c.call.cancel();
+                }
+            }
+        }
+    }
+
     private void pump() {
         if (dead || broken || focus >= chunkCount) {
             return;
         }
         Chunk f = chunk(focus);
-        if (f.state == EMPTY && active < maxWorkers + URGENT_EXTRA) {
-            reserve(f.size, true);
-            start(f);
+        if (f.state == EMPTY) {
+            if (active >= maxWorkers) {
+                makeRoomFor(focus);
+            }
+            if (active < maxWorkers) {
+                reserve(f.size, true);
+                start(f);
+            }
         }
-        if (readers == 0) {
+        if (readers == 0 || windowFull) {
             return;
         }
-        int end = Math.min(chunkCount - 1, focus + AHEAD);
-        for (int i = focus + 1; i <= end && active < maxWorkers; i++) {
+        // Near the play position first: this is what the player reads next.
+        int nearEnd = Math.min(chunkCount - 1, focus + AHEAD);
+        for (int i = focus + 1; i <= nearEnd; i++) {
+            if (active >= maxWorkers) {
+                return;
+            }
             Chunk c = chunk(i);
             if (c.state != EMPTY) {
                 continue;
             }
             if (!reserve(c.size, false)) {
-                break;
+                return;
             }
             start(c);
+        }
+        if (disk == null) {
+            windowFull = true;
+            return;
+        }
+        // Then the rest of the window: two chunks ahead for every one behind.
+        int farAhead = aheadChunks - AHEAD;
+        int steps = Math.max(farAhead, 2 * backChunks);
+        for (int k = scanFrom; k <= steps; k++) {
+            int fwd = focus + AHEAD + k;
+            int back = focus - k / 2;
+            if ((k <= farAhead && fwd < chunkCount && !startFar(fwd))
+                    || (k % 2 == 0 && k / 2 <= backChunks && back >= 0 && !startFar(back))) {
+                scanFrom = k;
+                return;
+            }
+        }
+        windowFull = true;
+    }
+
+    private void dirty() {
+        windowFull = false;
+        scanFrom = 1;
+    }
+
+    /** Starts a window chunk if it is missing; false when out of connections or memory. */
+    private boolean startFar(int i) {
+        Chunk c = chunk(i);
+        if (c.state != EMPTY) {
+            return true;
+        }
+        if (active >= maxWorkers || !reserve(c.size, false)) {
+            return false;
+        }
+        start(c);
+        return true;
+    }
+
+    /** All connections busy and the wanted chunk not started: cancel the farthest prefetch. */
+    private void makeRoomFor(int wanted) {
+        int victim = -1;
+        int worst = -1;
+        for (Integer i : resident) {
+            Chunk c = chunks[i];
+            if (c.state == LOADING && c.cancel == NOT_CANCELLED && i != wanted) {
+                int d = Math.abs(i - wanted);
+                if (d > worst) {
+                    worst = d;
+                    victim = i;
+                }
+            }
+        }
+        if (victim >= 0) {
+            Chunk c = chunks[victim];
+            c.cancel = CANCEL_STALE;
+            if (c.call != null) {
+                c.call.cancel();
+            }
         }
     }
 
@@ -405,16 +564,27 @@ final class StreamCache {
         return true;
     }
 
+    /** Frees one chunk's RAM: first one already copied to disk, else the farthest outside the near window. */
     private boolean evictOne() {
         int victim = -1;
         int worst = -1;
+        boolean victimOnDisk = false;
         for (Integer i : resident) {
             Chunk c = chunks[i];
-            if (c.state != DONE || (i >= focus && i <= focus + AHEAD)) {
+            if (c.state != DONE || c.writing) {
                 continue;
             }
             int distance = Math.abs(i - focus);
-            if (distance > worst) {
+            if (c.onDisk) {
+                if (i >= focus && i <= focus + 1) {
+                    continue; // being read right now; keep it hot
+                }
+                if (!victimOnDisk || distance > worst) {
+                    victimOnDisk = true;
+                    worst = distance;
+                    victim = i;
+                }
+            } else if (!victimOnDisk && !(i >= focus && i <= focus + AHEAD) && distance > worst) {
                 worst = distance;
                 victim = i;
             }
@@ -422,9 +592,152 @@ final class StreamCache {
         if (victim < 0) {
             return false;
         }
-        free(chunks[victim]);
-        chunks[victim].state = EMPTY;
+        Chunk c = chunks[victim];
+        free(c);
+        if (c.onDisk) {
+            c.state = ON_DISK;
+        } else {
+            c.state = EMPTY;
+            dirty();
+        }
         return true;
+    }
+
+    /** A disk slot for chunk {@code idx}: a free one, else one held by a chunk outside the window. */
+    private int takeSlot(int idx) {
+        Integer s = freeSlots.poll();
+        if (s != null) {
+            return s;
+        }
+        int lo = focus - backChunks;
+        int hi = focus + aheadChunks;
+        int victim = -1;
+        int worst = -1;
+        for (Integer i : diskResident) {
+            if (i >= lo && i <= hi) {
+                continue;
+            }
+            int distance = i < focus ? (focus - i) * 2 : i - focus; // drop old history first
+            if (distance > worst) {
+                worst = distance;
+                victim = i;
+            }
+        }
+        if (victim < 0) {
+            return -1;
+        }
+        Chunk v = chunks[victim];
+        int slot = v.slot;
+        diskResident.remove(victim);
+        v.onDisk = false;
+        v.slot = -1;
+        if (v.state == ON_DISK) {
+            v.state = EMPTY;
+        }
+        return slot;
+    }
+
+    /** Lock held. The disk copy is unusable (space reclaimed, I/O error, another stream took it). */
+    private void loseDisk() {
+        if (disk != null) {
+            Log.w(TAG, "disk buffer lost; continuing from RAM");
+        }
+        disk = null;
+        freeSlots.clear();
+        for (Integer i : diskResident) {
+            Chunk c = chunks[i];
+            c.onDisk = false;
+            c.slot = -1;
+            if (c.state == ON_DISK) {
+                c.state = EMPTY;
+            }
+        }
+        diskResident.clear();
+        aheadChunks = AHEAD;
+        backChunks = 0;
+        dirty();
+    }
+
+    /** Worker thread, after a chunk completes: copies it to its disk slot. */
+    private void persist(Chunk c) {
+        int slot;
+        DiskStore store;
+        synchronized (this) {
+            store = disk;
+            if (store == null || dead || c.state != DONE || c.onDisk || c.data == null) {
+                c.writing = false;
+                return;
+            }
+            slot = takeSlot(c.index);
+            if (slot < 0) {
+                c.writing = false;
+                return;
+            }
+            c.slot = slot;
+        }
+        boolean ok = store.write(this, (long) slot * CHUNK, c.data, c.size);
+        synchronized (this) {
+            c.writing = false;
+            if (dead) {
+                return;
+            }
+            if (ok && disk == store) {
+                c.onDisk = true;
+                diskResident.add(c.index);
+            } else {
+                c.slot = -1;
+                if (disk == store) {
+                    loseDisk();
+                }
+            }
+            pump(); // RAM held by this chunk can now be reused for further prefetch
+            notifyAll();
+        }
+    }
+
+    /** Sizes the window from the video's duration; called when the player knows it. */
+    synchronized void setDuration(long ms) {
+        if (dead || ms <= 0 || ms == durationMs) {
+            return;
+        }
+        durationMs = ms;
+        double perMs = (double) length / ms;
+        int want = (int) Math.min(chunkCount, Math.ceil(WINDOW_MS * perMs / CHUNK));
+        long needBytes = (long) (2L * want + SLOT_MARGIN) * CHUNK;
+        long room = DiskStore.available();
+        int slots = (int) Math.min(Integer.MAX_VALUE, Math.min(needBytes, room) / CHUNK);
+        DiskStore store = slots >= 16 ? DiskStore.claim(this) : null;
+        loseDisk();
+        if (store == null) {
+            Log.d(TAG, "no room for a disk buffer; keeping " + (AHEAD * CHUNK >> 20) + " MB ahead in RAM");
+            return;
+        }
+        disk = store;
+        int usable = slots - SLOT_MARGIN;
+        int ahead = Math.min(want, usable * 2 / 3);
+        int back = Math.min(want, usable - ahead);
+        if (ahead < want && back < want) {
+            ahead = Math.min(want, usable - back);
+        }
+        aheadChunks = Math.max(AHEAD, ahead);
+        backChunks = back;
+        for (int i = 0; i < slots; i++) {
+            freeSlots.add(i);
+        }
+        dirty();
+        double chunkMs = CHUNK / perMs;
+        Log.d(TAG, String.format(java.util.Locale.ROOT,
+                "buffer window %.1f min ahead, %.1f min behind (%d MB/min, up to %d MB on disk)",
+                aheadChunks * chunkMs / 60000, backChunks * chunkMs / 60000,
+                (long) (perMs * 60000) >> 20, ((long) slots * CHUNK) >> 20));
+        pump();
+    }
+
+    static void onPlayerDuration(long ms) {
+        StreamCache c = lastActive;
+        if (c != null) {
+            c.setDuration(ms);
+        }
     }
 
     private void start(Chunk c) {
@@ -432,6 +745,8 @@ final class StreamCache {
         c.filled = 0;
         c.state = LOADING;
         c.error = null;
+        c.cancel = NOT_CANCELLED;
+        c.lastProgress = System.currentTimeMillis();
         bytesHeld += c.size;
         resident.add(c.index);
         active++;
@@ -458,22 +773,35 @@ final class StreamCache {
             Response resp = null;
             long from;
             String url;
+            Call call;
             synchronized (this) {
                 if (dead) {
                     abandon(c);
                     return;
                 }
+                if (c.cancel == CANCEL_STALE) {
+                    dropStale(c);
+                    return;
+                }
+                c.cancel = NOT_CANCELLED;
                 from = c.start + c.filled;
                 url = fetchUrl;
                 resp = c.handoff;
+                call = c.handoffCall;
                 c.handoff = null;
+                c.handoffCall = null;
+                if (call == null) {
+                    call = client.newCall(request(url, headers, from, c.start + c.size - 1));
+                }
+                c.call = call;
+                c.lastProgress = System.currentTimeMillis();
             }
-            long to = c.start + c.size - 1;
+            int code = -1;
             try {
                 if (resp == null) {
-                    resp = client.newCall(request(url, headers, from, to)).execute();
+                    resp = call.execute();
                 }
-                int code = resp.code();
+                code = resp.code();
                 if (code == 206) {
                     if (parseStart(resp.header("Content-Range")) != from) {
                         throw new IOException("unexpected Content-Range " + resp.header("Content-Range"));
@@ -484,7 +812,10 @@ final class StreamCache {
                     }
                     if (stream(c, body.byteStream())) {
                         synchronized (this) {
+                            c.call = null;
                             c.state = DONE;
+                            c.writing = disk != null; // keep it in RAM until persist() copies it
+                            c.stallMs = STALL_MS;
                             active--;
                             if (!hardLimited && maxWorkers < MAX_WORKERS && ++cleanStreak >= 16) {
                                 maxWorkers++;
@@ -493,6 +824,7 @@ final class StreamCache {
                             pump();
                             notifyAll();
                         }
+                        persist(c);
                     }
                     return;
                 }
@@ -505,25 +837,30 @@ final class StreamCache {
                     fail(c, new IOException("range requests no longer supported"));
                     return;
                 }
-                if ((code == 403 || code == 404 || code == 410) && !triedOriginal && !url.equals(originalUrl)) {
+                boolean limitCode = code == 403 || code == 429 || code == 503 || code == 509;
+                boolean othersOpen;
+                synchronized (this) {
+                    othersOpen = active > 1;
+                }
+                if (limitCode && (othersOpen || code != 403)) {
+                    // Too many connections for this host: fewer connections, then retry.
+                    synchronized (this) {
+                        cleanStreak = 0;
+                        if (code != 503) {
+                            hardLimited = true;
+                        }
+                        int target = Math.max(1, Math.min(maxWorkers - 1, active - 1));
+                        if (target < maxWorkers) {
+                            maxWorkers = target;
+                            Log.w(TAG, "HTTP " + code + ": host is limiting connections, now using " + maxWorkers);
+                        }
+                    }
+                    last = new HttpStatusException(code);
+                } else if ((code == 403 || code == 404 || code == 410) && !triedOriginal && !url.equals(originalUrl)) {
                     // Redirect target (signed CDN URL) expired: resolve again through the original link.
                     triedOriginal = true;
                     fetchUrl = originalUrl;
                     continue;
-                }
-                if (code == 429 || code == 503) {
-                    synchronized (this) {
-                        cleanStreak = 0;
-                        if (code == 429) {
-                            // Explicit rate/connection limit: stay on one connection for this stream.
-                            hardLimited = true;
-                            maxWorkers = 1;
-                        } else if (maxWorkers > 1) {
-                            maxWorkers--; // busy: back off one connection, ramp up again later
-                        }
-                        Log.w(TAG, "HTTP " + code + ": now using " + maxWorkers + " connection(s)");
-                    }
-                    last = new HttpStatusException(code);
                 } else if (code >= 500) {
                     last = new HttpStatusException(code);
                 } else {
@@ -539,13 +876,33 @@ final class StreamCache {
                     resp.close();
                 }
             }
+            int reason;
+            synchronized (this) {
+                reason = c.cancel;
+                c.call = null;
+                if (reason == CANCEL_STALE) {
+                    dropStale(c);
+                    return;
+                }
+                if (reason == CANCEL_STALL && maxWorkers > 1) {
+                    maxWorkers--; // a host that stalls connections is often over its limit
+                    cleanStreak = 0;
+                }
+            }
+            if (reason == CANCEL_STALL) {
+                continue; // retry right away on a fresh connection, keeping the bytes we have
+            }
             attempt++;
             if (attempt > RETRIES) {
                 fail(c, last);
                 return;
             }
+            long backoff = Math.min(4000L, 250L << attempt);
+            if (code == 403 || code == 429 || code == 509) {
+                backoff = Math.max(backoff, 1000L);
+            }
             try {
-                Thread.sleep(Math.min(4000L, 250L << attempt));
+                Thread.sleep(backoff);
             } catch (InterruptedException e) {
                 fail(c, new InterruptedIOException("retry interrupted"));
                 return;
@@ -573,13 +930,29 @@ final class StreamCache {
             }
             synchronized (this) {
                 c.filled += n;
+                c.lastProgress = System.currentTimeMillis();
                 notifyAll();
             }
         }
     }
 
-    private synchronized void fail(Chunk c, IOException e) {
+    /** Lock held. A cancelled prefetch: release its slot and memory without an error. */
+    private void dropStale(Chunk c) {
+        dirty();
         free(c);
+        c.call = null;
+        c.cancel = NOT_CANCELLED;
+        c.state = EMPTY;
+        active--;
+        pump();
+        notifyAll();
+    }
+
+    private synchronized void fail(Chunk c, IOException e) {
+        dirty();
+        free(c);
+        c.call = null;
+        c.cancel = NOT_CANCELLED;
         c.state = FAILED;
         c.error = e != null ? e : new IOException("download failed");
         active--;
@@ -590,6 +963,7 @@ final class StreamCache {
     private void abandon(Chunk c) {
         // Called with the lock held after dispose(): drop the buffer without recycling it.
         c.data = null;
+        c.call = null;
         c.state = EMPTY;
         active--;
     }
@@ -617,10 +991,21 @@ final class StreamCache {
             idleTask.cancel(false);
             idleTask = null;
         }
+        if (disk != null) {
+            disk.release(this);
+            disk = null;
+        }
+        if (lastActive == this) {
+            lastActive = null;
+        }
         List<Integer> held = new ArrayList<>(resident);
         for (Integer i : held) {
             Chunk c = chunks[i];
-            if (c.state != LOADING) {
+            if (c.state == LOADING) {
+                if (c.call != null) {
+                    c.call.cancel();
+                }
+            } else {
                 free(c);
             }
         }
@@ -628,6 +1013,7 @@ final class StreamCache {
             if (c != null && c.handoff != null) {
                 c.handoff.close();
                 c.handoff = null;
+                c.handoffCall = null;
             }
         }
         notifyAll();

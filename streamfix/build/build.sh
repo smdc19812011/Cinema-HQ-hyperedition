@@ -14,8 +14,20 @@ W=$(mktemp -d)
 
 # 1. Compile the engine against the app's own (obfuscated) classes.
 "$T"/dex-tools-v2.4/d2j-dex2jar.sh -f -o "$W/app.jar" "$APK"
+# dex2jar tags classes as Java 6 even when interfaces have default methods, which javac
+# rejects; a compile-only copy tagged Java 8 fixes that.
+python3 - "$W/app.jar" "$W/app52.jar" <<'PY'
+import sys, zipfile
+src, dst = zipfile.ZipFile(sys.argv[1]), zipfile.ZipFile(sys.argv[2], "w", zipfile.ZIP_DEFLATED)
+for i in src.infolist():
+    d = src.read(i.filename)
+    if i.filename.endswith(".class") and int.from_bytes(d[6:8], "big") < 52:
+        d = d[:6] + (52).to_bytes(2, "big") + d[8:]
+    dst.writestr(i, d)
+dst.close()
+PY
 mkdir -p "$W/classes" "$W/dex"
-javac --release 8 -nowarn -cp "$HERE/stubs:$W/app.jar" -d "$W/classes" \
+javac --release 8 -nowarn -cp "$HERE/stubs:$W/app52.jar" -d "$W/classes" \
     $(find "$HERE/../src" "$HERE/stubs" -name '*.java')
 java -cp "$T/r8-8.5.35.jar" com.android.tools.r8.D8 --release --min-api 24 \
     --classpath "$W/app.jar" --output "$W/dex" $(find "$W/classes/com" -name '*.class')
