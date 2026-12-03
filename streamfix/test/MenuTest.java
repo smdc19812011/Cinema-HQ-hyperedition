@@ -105,33 +105,42 @@ public class MenuTest {
                 && MediaMenu.text(MediaMenu.HISTORY_REMOVED) == null, "");
         MediaMenu.screenMode = MediaMenu.NONE;
 
-        // ---- continue watching filter
+        // ---- continue watching filter (history ids and progress keys in the app's own formats)
         List<Object> history = new ArrayList<>();
-        history.add(entry("tv_100_s1_e3", "tv", 900, "100", 1, 3)); // newest episode, half watched
+        history.add(entry("tv_100", "tv", 900, "100", 1, 3)); // show, last episode S1E3 half watched
         history.add(entry("movie_7", "movie", 800, "7", null, null)); // 40%
-        history.add(entry("tv_100_s1_e2", "tv", 700, "100", 1, 2)); // older episode of the same show
+        history.add(entry("movie_12", "movie", 750, "12", null, null)); // opened for a few seconds
+        history.add(entry("tv_100", "tv", 700, "100", 1, 2)); // older row of the same show
         history.add(entry("movie_8", "movie", 600, "8", null, null)); // finished
-        history.add(entry("movie_9", "movie", 500, "9", null, null)); // barely started
+        history.add(entry("movie_9", "movie", 500, "9", null, null)); // marked unwatched (0)
         history.add(entry("live_1", "live_tv", 400, null, null, null)); // live TV
-        history.add(entry("anime_tv_5_s1_e1", "anime_tv", 300, "5", 1, 1)); // anime keyed by tmdb id
-        history.add(entry("movie_10", "movie", 200, "10", null, null)); // no progress saved
+        history.add(entry("anime_tv_5", "anime_tv", 300, "5", 1, 1)); // anime keyed by its id
+        history.add(entry("movie_10", "movie", 200, "10", null, null)); // no position saved
         Map<String, Float> progress = new HashMap<>();
-        progress.put("tv_100_s1_e3", 0.5f);
-        progress.put("movie_7", 0.4f);
-        progress.put("tv_100_s1_e2", 0.3f);
-        progress.put("movie_8", 1.0f);
-        progress.put("movie_9", 0.01f);
+        progress.put("tv:100:1:3", 0.5f);
+        progress.put("movie:7", 0.4f);
+        progress.put("movie:12", 0.002f);
+        progress.put("tv:100:1:2", 0.3f);
+        progress.put("movie:8", 1.0f);
+        progress.put("movie:9", 0.0f);
         progress.put("live_1", 0.5f);
         progress.put("anime:5", 0.6f);
         List<String> got = ids(MediaMenu.inProgress(history, progress));
-        check("C1 in-progress titles, newest first, one episode per show",
-                got.equals(Arrays.asList("tv_100_s1_e3", "movie_7", "anime_tv_5_s1_e1")), String.valueOf(got));
+        check("C1 started titles, newest first, one row per show",
+                got.equals(Arrays.asList("tv_100", "movie_7", "movie_12", "anime_tv_5")), String.valueOf(got));
+        check("C2 progress keys built like the History screen",
+                "movie:7".equals(MediaMenu.progressKey(entry("movie_7", "movie", 1, "7", null, null)))
+                        && "tv:100:2:5".equals(MediaMenu.progressKey(entry("tv_100", "tv", 1, "100", 2, 5)))
+                        && "tv:100:0:0".equals(MediaMenu.progressKey(entry("tv_100", "tv", 1, null, null, null)))
+                        && "movie:44".equals(MediaMenu.progressKey(entry("odd", "movie", 1, "44", null, null)))
+                        && "anime:5".equals(MediaMenu.progressKey(entry("anime_tv_5", "anime_tv", 1, "5", 1, 1))),
+                MediaMenu.progressKey(entry("tv_100", "tv", 1, "100", 2, 5)));
         fb.c deleted = new fb.c("p1", "movie_11", "movie", "x", null, null, null, null, null, 950L, null, null, "11",
                 null, null, null, true, 950L);
-        progress.put("movie_11", 0.5f);
+        progress.put("movie:11", 0.5f);
         history.add(0, deleted);
-        check("C2 deleted entries skipped", !ids(MediaMenu.inProgress(history, progress)).contains("movie_11"), "");
-        check("C3 no history", MediaMenu.inProgress(null, progress).isEmpty(), "");
+        check("C3 deleted entries skipped", !ids(MediaMenu.inProgress(history, progress)).contains("movie_11"), "");
+        check("C4 no history", MediaMenu.inProgress(null, progress).isEmpty(), "");
 
         // ---- queue storage
         File dir = new File(System.getProperty("java.io.tmpdir"), "chq-menu-test");

@@ -43,7 +43,7 @@ import kotlinx.coroutines.flow.StateFlowKt;
  * ({@link #claim}), and that ViewModel's list is swapped ({@link #historyFlow}):
  *  - Media Queue: titles added with the Queue button on movie and TV show pages. Stored per
  *    profile in a file in the app's private storage; not part of the app's cloud or Trakt sync.
- *  - Continue Watching: history entries between 2% and 95% watched (from the same resume
+ *  - Continue Watching: history entries started but under 95% watched (from the same resume
  *    positions the History screen draws its progress bars from), one episode per series.
  * The screen's title, empty-state text and Clear All / remove actions follow the mode. All hooks
  * are patched in by apply_patches.py.
@@ -70,7 +70,8 @@ public final class MediaMenu {
     static final int HISTORY_REMOVED = 0x7f12011d;
     static final int HISTORY_TITLE = 0x7f12011e;
 
-    static final float MIN_WATCHED = 0.02f;
+    /** Anything the player saved a position for counts as started (it saves any position above 0). */
+    static final float MIN_WATCHED = 0f;
     static final float MAX_WATCHED = 0.95f;
 
     private static final Map<Object, Integer> MODES = Collections.synchronizedMap(new WeakHashMap<>());
@@ -274,7 +275,7 @@ public final class MediaMenu {
         }
     }
 
-    /** Entries between {@link #MIN_WATCHED} and {@link #MAX_WATCHED}, newest first, one per series. */
+    /** Entries started and at most {@link #MAX_WATCHED} watched, newest first, one per series. */
     static List<Object> inProgress(List history, Map progress) {
         List<Object> out = new ArrayList<>();
         Set<String> series = new HashSet<>();
@@ -295,13 +296,16 @@ public final class MediaMenu {
             }
             Float f = null;
             if (progress != null) {
-                Object v = progress.get(anime && e.m != null ? "anime:" + e.m : e.b);
+                Object v = progress.get(progressKey(e));
+                if (v == null) {
+                    v = progress.get(e.b);
+                }
                 f = v instanceof Number ? ((Number) v).floatValue() : null;
             }
             if (f == null && e.k != null && e.l != null && e.l > 0) {
                 f = (float) e.k / e.l;
             }
-            if (f == null || f < MIN_WATCHED || f > MAX_WATCHED) {
+            if (f == null || f <= MIN_WATCHED || f > MAX_WATCHED) {
                 continue;
             }
             String show = seriesKey(e);
@@ -311,6 +315,44 @@ public final class MediaMenu {
             out.add(e);
         }
         return out;
+    }
+
+    /**
+     * Key of the entry's resume position in the watch_progress map, built the way the History
+     * screen builds it (zb.d): movie:ID, tv:ID:SEASON:EPISODE (0 when missing), anime:ID. The ID
+     * comes from the history id (movie_ID / tv_ID), else from the TMDB id.
+     */
+    static String progressKey(fb.c e) {
+        if (e.c.startsWith("anime")) {
+            return e.m == null ? null : "anime:" + e.m;
+        }
+        boolean movie = "movie".equals(e.c);
+        Integer id = toInt(stripPrefix(e.b, movie ? "movie_" : "tv_"));
+        if (id == null) {
+            id = toInt(e.m);
+        }
+        if (id == null) {
+            return null;
+        }
+        if (movie) {
+            return "movie:" + id;
+        }
+        return "tv:" + id + ":" + (e.n == null ? 0 : e.n) + ":" + (e.o == null ? 0 : e.o);
+    }
+
+    private static String stripPrefix(String s, String prefix) {
+        return s.startsWith(prefix) ? s.substring(prefix.length()) : s;
+    }
+
+    private static Integer toInt(String s) {
+        if (s == null) {
+            return null;
+        }
+        try {
+            return Integer.valueOf(s.trim());
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     private static String seriesKey(fb.c e) {

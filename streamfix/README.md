@@ -86,8 +86,9 @@ a different key from the official app.
   - **Media Queue** lists titles you saved to watch later. Movie and TV show pages get a
     **Queue** button next to Favourite; tap it again (it then reads **Queued**) to take the title
     off. Newest additions come first.
-  - **Continue Watching** lists movies and episodes you've started but not finished (between 2%
-    and 95% watched), newest first, with only the latest episode of each show.
+  - **Continue Watching** lists movies and episodes you've started but not finished (anything the
+    player saved a position for, up to 95% watched), newest first, with only the latest episode
+    of each show.
 - Both use the Watch History screen layout, with its type filters, progress bars and the same
   tap-to-open behaviour. The title and empty-screen text change to match.
 - The queue is separate from Favourites and is saved on the device only, per profile. It isn't
@@ -152,14 +153,15 @@ server. All 15 tests pass:
 | Provider that never answers | cut off with no results at the limit |
 | Provider that pauses, then answers in time | result passed through |
 
-`test/MenuTest.java` checks the Media Queue and Continue Watching logic. All 26 tests pass:
+`test/MenuTest.java` checks the Media Queue and Continue Watching logic. All 27 tests pass:
 
 | Test | Result |
 |---|---|
 | Saved menu order with Games | new entries added right after Games |
 | Saved order that already has them, empty order, order without Games, order with only one | left alone, left alone, added at the end, missing one added |
 | Menu and screen texts | right text in each mode; History keeps its own |
-| In-progress filter on 8 sample entries | started movie, latest episode of a show, anime episode; finished, barely started, live TV, older episode and deleted entries left out |
+| In-progress filter on 9 sample entries, in the app's own id and key formats | started movies (including one opened for a few seconds), latest episode of a show, anime episode; finished, marked unwatched, live TV, older episode and deleted entries left out |
+| Resume-position keys | built the same way as the History screen's progress bars (`movie:ID`, `tv:ID:SEASON:EPISODE`, `anime:ID`) |
 | Queue add, per-profile lists, remove by tapping again | correct |
 | Queue after a restart | reloaded with title, poster, rating and overview; tabs and line breaks in text don't break the file |
 | Route tagging | screen opened from each new entry gets its mode; plain History is untouched |
