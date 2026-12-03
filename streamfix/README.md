@@ -1,10 +1,11 @@
 # Cinema HQ v9.1 — streamfix build
 
 An unofficial build of Cinema HQ v9.1 that fixes the stalls when you rewind, fast-forward, turn on
-captions or change audio language. It's for personal use: it isn't from or endorsed by
-Inside4ndroid, and it's signed with a different key from the official app.
+captions or change audio language. v5 also adds **Media Queue** and **Continue Watching** to the
+main menu. It's for personal use: it isn't from or endorsed by Inside4ndroid, and it's signed with
+a different key from the official app.
 
-**[`CinemaHQ-v9.1-streamfix.apk`](CinemaHQ-v9.1-streamfix.apk)** (v4)
+**[`CinemaHQ-v9.1-streamfix.apk`](CinemaHQ-v9.1-streamfix.apk)** (v5)
 
 ## Why playback stalled
 
@@ -79,6 +80,29 @@ Inside4ndroid, and it's signed with a different key from the official app.
   slot for up to 2 minutes. Now 10 run at once and each gets 30 s; one that takes longer counts
   as finding nothing. Results from fast providers still appear as they arrive.
 
+**Media Queue and Continue Watching** (v5):
+
+- Two new main menu entries, right after Games:
+  - **Media Queue** lists titles you saved to watch later. Movie and TV show pages get a
+    **Queue** button next to Favourite; tap it again (it then reads **Queued**) to take the title
+    off. Newest additions come first.
+  - **Continue Watching** lists movies and episodes you've started but not finished (between 2%
+    and 95% watched), newest first, with only the latest episode of each show.
+- Both use the Watch History screen layout, with its type filters, progress bars and the same
+  tap-to-open behaviour. The title and empty-screen text change to match.
+- The queue is separate from Favourites and is saved on the device only, per profile. It isn't
+  synced to your account or Trakt, and it's lost if you uninstall or clear the app's data.
+- **Remove** in Media Queue only takes the title off the queue. **Clear Queue** empties it.
+- **Remove** in Continue Watching deletes that entry from your watch history, the same as removing
+  it on the History screen. **Clear All** there deletes only the entries shown in Continue
+  Watching, not your whole history.
+- If you've rearranged the menu before, the two entries are added after Games in your saved order.
+  Move them like any other entry.
+- Continue Watching uses the resume positions the player already saves. Something played before
+  this build was installed shows up only if the app saved a position for it.
+- On the second movie page layout, where Favourite is a round heart, the Queue button keeps its
+  own size, so that row may look slightly different.
+
 **Not fixed:**
 
 - An expired debrid link still ends playback.
@@ -128,11 +152,27 @@ server. All 15 tests pass:
 | Provider that never answers | cut off with no results at the limit |
 | Provider that pauses, then answers in time | result passed through |
 
-`test/Verify.java` type-checks every patched method in the built APK (converted with dex2jar),
-a check like the one Android runs when it loads the app. All patched code passes.
+`test/MenuTest.java` checks the Media Queue and Continue Watching logic. All 26 tests pass:
 
-The engine was tested on a desktop JVM, and the patched APK was decompiled and type-checked. It
-hasn't been run on a device.
+| Test | Result |
+|---|---|
+| Saved menu order with Games | new entries added right after Games |
+| Saved order that already has them, empty order, order without Games, order with only one | left alone, left alone, added at the end, missing one added |
+| Menu and screen texts | right text in each mode; History keeps its own |
+| In-progress filter on 8 sample entries | started movie, latest episode of a show, anime episode; finished, barely started, live TV, older episode and deleted entries left out |
+| Queue add, per-profile lists, remove by tapping again | correct |
+| Queue after a restart | reloaded with title, poster, rating and overview; tabs and line breaks in text don't break the file |
+| Route tagging | screen opened from each new entry gets its mode; plain History is untouched |
+| Remove and Clear All on the queue screen | change only the queue |
+
+`test/Verify.java` type-checks every patched method in the built APK (converted with dex2jar),
+a check like the one Android runs when it loads the app. All patched code passes. The only
+failures are 5 methods the patches don't touch, which fail the same way in the official APK
+(dex2jar loses some type information when it converts them).
+
+The engine and the menu logic were tested on a desktop JVM, and the patched APK was decompiled and
+type-checked. It hasn't been run on a device, so the new menu entries and the Queue button haven't
+been seen on screen yet.
 
 ## Installing
 
@@ -149,12 +189,12 @@ Push notifications may stop working because Firebase checks the app signature.
 To watch the engine while playing something:
 
 ```bash
-adb logcat -s CHQ-Parallel CHQ-Health CHQ-Providers
+adb logcat -s CHQ-Parallel CHQ-Health CHQ-Providers CHQ-Menu
 ```
 
 `CHQ-Parallel` logs the buffer window size, host connection limits, stalls and retries.
 `CHQ-Health` logs each source check, and `CHQ-Providers` logs how long each provider took and
-which ones were cut off.
+which ones were cut off. `CHQ-Menu` logs problems adding the menu entries or saving the queue.
 
 ## Rebuilding
 

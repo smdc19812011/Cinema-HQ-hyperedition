@@ -212,6 +212,146 @@ def provider_time_limit(s):
                    "Ljava/lang/Integer;Lkotlin/coroutines/jvm/internal/ContinuationImpl;)Ljava/lang/Object;"
                    % (m.group(1), m.group(2)), s)
 
+MENU = "Lcom/chq/fix/MediaMenu;"
+FLOW = "Lkotlinx/coroutines/flow/Flow;"
+
+
+def menu_items(s):
+    """Default main menu (ub.y.g): add Media Queue and Continue Watching after Games."""
+    old = "    sput-object v0, Lub/y;->g:Ljava/util/List;\n"
+    assert s.count(old) == 1
+    return s.replace(old, "    invoke-static {v0}, " + MENU + "->withMenuItems(Ljava/util/List;)Ljava/util/List;\n\n"
+                     "    move-result-object v0\n\n" + old)
+
+
+def saved_menu_order(s):
+    """A menu order the user saved before (gb.k2.T, list of routes) gets the two new routes too."""
+    old = "    iput-object v0, p0, Lgb/k2;->T:Lkotlinx/coroutines/flow/Flow;\n"
+    assert s.count(old) == 1
+    return s.replace(old, "    invoke-static {v0}, " + MENU + "->withNewItems(" + FLOW + ")" + FLOW + "\n\n"
+                     "    move-result-object v0\n\n" + old)
+
+
+def _text_lookup(regs, sig, label):
+    return ("    invoke-static {%s}, %s->text%sLjava/lang/String;\n\n    move-result-object v0\n\n"
+            "    if-eqz v0, :%s\n\n    return-object v0\n\n    :%s\n\n" % (regs, MENU, sig, label, label))
+
+
+def _before_in_method(s, header, anchor, code):
+    i = s.index(header)
+    end = s.index(".end method", i)
+    j = s.index(anchor, i)
+    assert j < end
+    return s[:j] + code + s[j:]
+
+
+def menu_text_compose(s):
+    """stringResource (a.b.q0) and its formatted form (a.b.r0): our labels, and the History screen's
+    texts when it is showing the queue or Continue Watching."""
+    s = _before_in_method(s, ".method public static final q0(ILb1/u;)Ljava/lang/String;\n",
+                          "    invoke-virtual {p1, p0}, Landroid/content/res/Resources;->getString(I)Ljava/lang/String;\n",
+                          _text_lookup("p0", "(I)", "chq_text"))
+    return _before_in_method(s, ".method public static final r0(I[Ljava/lang/Object;Lb1/u;)Ljava/lang/String;\n",
+                             "    array-length v0, p1\n",
+                             _text_lookup("p0, p1", "(I[Ljava/lang/Object;)", "chq_text"))
+
+
+def menu_text_context(s):
+    """Context string helper (bg.t1.Y), used for the "removed" toast."""
+    return _before_in_method(s, ".method public static varargs Y(Landroid/content/Context;I[Ljava/lang/Object;)Ljava/lang/String;\n",
+                             "    invoke-virtual {p0}, Ljava/lang/Object;->getClass()Ljava/lang/Class;\n",
+                             _text_lookup("p1, p2", "(I[Ljava/lang/Object;)", "chq_text"))
+
+
+def menu_routes(s):
+    """Nav graph (pb.n): right after the History route, register our two routes with the same content."""
+    key = "    const v8, -0x78ee2fd2\n"
+    assert s.count(key) == 1
+    i = s.index(key)
+    assert "Lub/h;->h:Lub/h;" in s[i - 2500:i] and "Lpb/u;-><init>" in s[i - 1500:i]
+    call = "    invoke-static {v1, v2, v3, v6, v14}, Lt9/u;->z(Li8/z;Ljava/lang/String;Ljava/util/List;Lj1/o;I)V\n"
+    j = s.index(call, i)
+    assert j - i < 400
+    j += len(call)
+    return (s[:j] + "\n    invoke-static {v1, v5, v3, v14}, " + MENU
+            + "->addRoutes(Li8/z;Ljava/lang/Object;Ljava/util/List;I)V\n" + s[j:])
+
+
+def history_list(s):
+    """History ViewModel (oc.x): its list comes from MediaMenu.historyFlow (queue / in progress / history)."""
+    call = "    invoke-virtual {p2, p1}, Leb/j;->a(Ljava/lang/String;)Lx8/k;\n"
+    assert s.count(call) == 1
+    i = s.index(call)
+    res = "    move-result-object p1\n"
+    j = s.index(res, i)
+    assert j - i < 200
+    j += len(res)
+    return (s[:j] + "\n    iget-object v0, p0, Loc/x;->c:Lkotlinx/coroutines/flow/StateFlow;\n\n"
+            "    invoke-static {p0, p1, v0}, " + MENU + "->historyFlow(Ljava/lang/Object;" + FLOW + FLOW + ")" + FLOW + "\n\n"
+            "    move-result-object p1\n" + s[j:])
+
+
+def history_screen_mode(s):
+    """History screen (zb.a.b), once it has its ViewModel: pick the texts for its mode."""
+    old = "    iget-object v0, v15, Loc/x;->e:Lkotlinx/coroutines/flow/StateFlow;\n"
+    assert s.count(old) == 1
+    return s.replace(old, "    invoke-static {v15}, " + MENU + "->enter(Ljava/lang/Object;)V\n\n" + old)
+
+
+def history_remove(s):
+    """Remove button on a History row (kc.g): in the queue it removes from the queue instead."""
+    old = ("    invoke-direct {v12, v6, v1, v3, v4}, Lac/i0;-><init>(Ljava/lang/Object;Ljava/lang/Object;"
+           "Lkotlin/coroutines/Continuation;I)V\n")
+    assert s.count(old) == 1
+    i = s.index(old)
+    assert "0x7f12011d" in s[i:i + 1500]
+    j = i + len(old)
+    return (s[:j] + "\n    invoke-static {v12, v6, v1}, " + MENU
+            + "->removeJob(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/String;)Ljava/lang/Object;\n\n"
+            "    move-result-object v12\n\n    check-cast v12, Lkotlin/jvm/functions/Function2;\n" + s[j:])
+
+
+def history_clear(s):
+    """Clear All (oc.x clear, in ac.l0): empties the queue / removes only the in-progress titles."""
+    old = "    invoke-direct {v7, v1, v3, v2}, Lbb/e;-><init>(Ljava/lang/Object;Lkotlin/coroutines/Continuation;I)V\n"
+    hits = [m.start() for m in re.finditer(re.escape(old), s)
+            if "check-cast v1, Loc/x;" in s[max(0, m.start() - 600):m.start()]
+            and "const/16 v2, 0xe" in s[max(0, m.start() - 120):m.start()]]
+    assert len(hits) == 1
+    j = hits[0] + len(old)
+    return (s[:j] + "\n    invoke-static {v7, v1}, " + MENU
+            + "->clearJob(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;\n\n"
+            "    move-result-object v7\n\n    check-cast v7, Lkotlin/jvm/functions/Function2;\n" + s[j:])
+
+
+FAV_BUTTON = "Lbc/a;->b(Ljava/lang/String;Lc2/f;Lkotlin/jvm/functions/Function0;Lp1/r;ZLb1/u;II)V"
+FAV_HEART = "Lsb/x;->F(ZLkotlin/jvm/functions/Function0;Lp1/r;Ljava/lang/String;Ljava/lang/String;Lb1/u;II)V"
+
+
+def _queue_after(s, target, helper):
+    """After the Favourite call whose click handler is bc.i / kc.i, call the MediaMenu helper with the
+    same registers (same parameter list), which draws the Queue button beside it."""
+    pat = re.compile(r"    invoke-static/range \{(v\d+) \.\. (v\d+)\}, " + re.escape(target) + "\n")
+    hits = []
+    prev = 0
+    for m in pat.finditer(s):
+        if re.search(r"L(?:bc|kc)/i;-><init>", s[prev:m.start()]):
+            hits.append(m)
+        prev = m.end()
+    assert len(hits) == 1
+    m = hits[0]
+    sig = target[target.index("("):]
+    return (s[:m.end()] + "\n    invoke-static/range {%s .. %s}, %s->%s%s\n" % (m.group(1), m.group(2), MENU, helper, sig)
+            + s[m.end():])
+
+
+def queue_button(s):
+    return _queue_after(s, FAV_BUTTON, "queueAfterButton")
+
+
+def queue_heart(s):
+    return _queue_after(s, FAV_HEART, "queueAfterHeart")
+
 
 def main():
     root = sys.argv[1]
@@ -230,6 +370,18 @@ def main():
     edit(root, "lb/v.smali", provider_concurrency)
     for rel in ("lb/p.smali", "lb/k.smali", "lb/n.smali", "bb/t.smali", "androidx/lifecycle/i0.smali"):
         edit(root, rel, provider_time_limit)
+    edit(root, "ub/y.smali", menu_items)
+    edit(root, "gb/k2.smali", saved_menu_order)
+    edit(root, "a/b.smali", menu_text_compose)
+    edit(root, "bg/t1.smali", menu_text_context)
+    edit(root, "pb/n.smali", menu_routes)
+    edit(root, "oc/x.smali", history_list)
+    edit(root, "zb/a.smali", history_screen_mode)
+    edit(root, "kc/g.smali", history_remove)
+    edit(root, "ac/l0.smali", history_clear)
+    for rel in ("bc/d.smali", "ac/j.smali", "ac/a0.smali"):
+        edit(root, rel, queue_button)
+    edit(root, "bc/c.smali", queue_heart)
 
 
 if __name__ == "__main__":
