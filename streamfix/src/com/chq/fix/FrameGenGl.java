@@ -297,6 +297,38 @@ final class FrameGenGl {
             + "  gl_FragColor = vec4(mix(near, moved, agree), 1.0);\n"
             + "}\n";
 
+    // ---- light motion interpolation, for slower GPUs: a 3x3 coarse patch, refine passes with a
+    // +-2 search, no full-size pass, and in-between frames from 3 texture reads per pixel instead
+    // of 8 (vectors stored filterable at half-pixel steps, up to 64 px per frame).
+
+    static final String ME_COARSE_LIGHT = ME_COARSE.replace("a[25]", "a[9]").replace("< 5;", "< 3;")
+            .replace("* 5 + i", "* 3 + i").replace("- 2)", "- 1)")
+            .replace("0.01 * (abs", "0.004 * (abs"); // same motion penalty per sample as the 5x5 version
+
+    static final String ME_REFINE_LIGHT = ME_REFINE.replace("= -3; y <= 3;", "= -2; y <= 2;")
+            .replace("= -3; x <= 3;", "= -2; x <= 2;");
+
+    /** The vector median, written as two bytes per vector (half pixels, 128 = still) for filtering. */
+    static final String SMOOTH_LINEAR = SMOOTH.replace("uniform vec2 uVecTexel;\n",
+            "uniform vec2 uVecTexel;\nuniform vec2 uSize;\n").replace("gl_FragColor = packVec(pick);",
+            "gl_FragColor = vec4(clamp(floor(pick * uSize * 2.0 + 128.5), 0.0, 255.0) / 255.0, 0.0, 1.0);");
+
+    static final String INTERP_LIGHT = PRECISION
+            + "uniform sampler2D uA;\n"
+            + "uniform sampler2D uB;\n"
+            + "uniform sampler2D uVec;\n"
+            + "uniform vec2 uSize;\n"
+            + "uniform float uT;\n"
+            + "varying vec2 vUv;\n"
+            + "void main() {\n"
+            + "  vec2 v = (texture2D(uVec, vUv).rg * 255.0 - 128.0) * 0.5 / uSize;\n"
+            + "  vec3 ca = texture2D(uA, vUv - uT * v).rgb;\n"
+            + "  vec3 cb = texture2D(uB, vUv + (1.0 - uT) * v).rgb;\n"
+            + "  vec3 near = uT < 0.5 ? ca : cb;\n"
+            + "  float agree = 1.0 - smoothstep(0.08, 0.25, length(ca - cb));\n"
+            + "  gl_FragColor = vec4(mix(near, mix(ca, cb, uT), agree), 1.0);\n"
+            + "}\n";
+
     static final String BLEND = PRECISION
             + "uniform sampler2D uA;\n"
             + "uniform sampler2D uB;\n"
@@ -319,6 +351,10 @@ final class FrameGenGl {
         m.put("me_fine", ME_FINE);
         m.put("smooth", SMOOTH);
         m.put("interp", INTERP);
+        m.put("me_coarse_light", ME_COARSE_LIGHT);
+        m.put("me_refine_light", ME_REFINE_LIGHT);
+        m.put("smooth_linear", SMOOTH_LINEAR);
+        m.put("interp_light", INTERP_LIGHT);
         m.put("blend", BLEND);
         m.put("draw", DRAW);
         return m;
@@ -342,6 +378,13 @@ final class FrameGenGl {
     int pFine;
     int pSmooth;
     int pInterp;
+    int pCoarseLight;
+    int pRefineLight;
+    int pSmoothLinear;
+    int pInterpLight;
+    /** Which motion interpolation variants this GPU's driver accepted. */
+    boolean motionFull;
+    boolean motionLight;
     int pBlend;
     int pDraw;
 
@@ -400,12 +443,19 @@ final class FrameGenGl {
         boolean ok = pCopy != 0 && pDraw != 0 && pBlend != 0;
         if (motion && ok) {
             pLuma = program(LUMA_DOWN);
-            pCoarse = program(ME_COARSE);
-            pRefine = program(ME_REFINE);
-            pFine = program(ME_FINE);
             pSmooth = program(SMOOTH);
+            pRefine = program(ME_REFINE);
+            pCoarseLight = program(ME_COARSE_LIGHT);
+            pSmoothLinear = program(SMOOTH_LINEAR);
+            pInterpLight = program(INTERP_LIGHT);
+            boolean shared = pLuma != 0 && pSmooth != 0;
+            motionLight = shared && pCoarseLight != 0 && pSmoothLinear != 0 && pInterpLight != 0
+                    && (pRefineLight = program(ME_REFINE_LIGHT)) != 0;
+            pCoarse = program(ME_COARSE);
+            pFine = program(ME_FINE);
             pInterp = program(INTERP);
-            ok = pLuma != 0 && pCoarse != 0 && pRefine != 0 && pFine != 0 && pSmooth != 0 && pInterp != 0;
+            motionFull = shared && pRefine != 0 && pCoarse != 0 && pFine != 0 && pInterp != 0;
+            ok = motionFull || motionLight;
         }
         return ok;
     }
@@ -522,7 +572,10 @@ final class FrameGenGl {
         int luma4;
         int luma16;
         int vec;
+        int vecLinear;
         boolean hasVec;
+        /** The vectors are in {@code vecLinear} (light mode), not {@code vec}. */
+        boolean vecLight;
         long ts;
         long seq;
 
@@ -534,12 +587,13 @@ final class FrameGenGl {
                 luma4 = texture(div(w, 4), div(h, 4), true, null);
                 luma16 = texture(div(w, 16), div(h, 16), true, null);
                 vec = texture(div(w, 16), div(h, 16), false, null);
+                vecLinear = texture(div(w, 16), div(h, 16), true, null);
             }
         }
 
         void free() {
-            deleteTextures(rgba, luma4, luma16, vec);
-            rgba = luma4 = luma16 = vec = 0;
+            deleteTextures(rgba, luma4, luma16, vec, vecLinear);
+            rgba = luma4 = luma16 = vec = vecLinear = 0;
             hasVec = false;
         }
     }
@@ -576,22 +630,36 @@ final class FrameGenGl {
     }
 
     /** Motion field from {@code a} to {@code b}, stored in {@code b.vec}. {@code tmpA}/{@code tmpB} are vector-sized scratch textures. */
-    void estimateMotion(Frame a, Frame b, int tmpA, int tmpB) {
+    void estimateMotion(Frame a, Frame b, int tmpA, int tmpB, boolean light) {
         int vw = div(b.w, 16);
         int vh = div(b.h, 16);
+        int coarse = light ? pCoarseLight : pCoarse;
         target(tmpA, vw, vh);
-        use(pCoarse, IDENTITY);
-        bind(pCoarse, "uA", 0, a.luma16);
-        bind(pCoarse, "uB", 1, b.luma16);
-        GLES20.glUniform2f(GLES20.glGetUniformLocation(pCoarse, "uTexel"), 1f / vw, 1f / vh);
-        drawQuad(pCoarse);
+        use(coarse, IDENTITY);
+        bind(coarse, "uA", 0, a.luma16);
+        bind(coarse, "uB", 1, b.luma16);
+        GLES20.glUniform2f(GLES20.glGetUniformLocation(coarse, "uTexel"), 1f / vw, 1f / vh);
+        drawQuad(coarse);
 
         smooth(tmpA, tmpB, vw, vh); // drop stray coarse vectors before refining around them
 
         int lw = div(b.w, 4);
         int lh = div(b.h, 4);
-        refine(a, b, tmpB, tmpA, lw, lh, vw, vh);
-        refine(a, b, tmpA, tmpB, lw, lh, vw, vh);
+        if (light) {
+            refine(pRefineLight, a, b, tmpB, tmpA, lw, lh, vw, vh);
+            refine(pRefineLight, a, b, tmpA, tmpB, lw, lh, vw, vh);
+            target(b.vecLinear, vw, vh);
+            use(pSmoothLinear, IDENTITY);
+            bind(pSmoothLinear, "uVec", 0, tmpB);
+            GLES20.glUniform2f(GLES20.glGetUniformLocation(pSmoothLinear, "uVecTexel"), 1f / vw, 1f / vh);
+            GLES20.glUniform2f(GLES20.glGetUniformLocation(pSmoothLinear, "uSize"), b.w, b.h);
+            drawQuad(pSmoothLinear);
+            b.hasVec = true;
+            b.vecLight = true;
+            return;
+        }
+        refine(pRefine, a, b, tmpB, tmpA, lw, lh, vw, vh);
+        refine(pRefine, a, b, tmpA, tmpB, lw, lh, vw, vh);
 
         target(tmpA, vw, vh);
         use(pFine, IDENTITY);
@@ -603,17 +671,18 @@ final class FrameGenGl {
 
         smooth(tmpA, b.vec, vw, vh);
         b.hasVec = true;
+        b.vecLight = false;
     }
 
-    private void refine(Frame a, Frame b, int start, int dst, int lw, int lh, int vw, int vh) {
+    private void refine(int prog, Frame a, Frame b, int start, int dst, int lw, int lh, int vw, int vh) {
         target(dst, vw, vh);
-        use(pRefine, IDENTITY);
-        bind(pRefine, "uA", 0, a.luma4);
-        bind(pRefine, "uB", 1, b.luma4);
-        bind(pRefine, "uCoarse", 2, start);
-        GLES20.glUniform2f(GLES20.glGetUniformLocation(pRefine, "uTexel"), 1f / lw, 1f / lh);
-        GLES20.glUniform2f(GLES20.glGetUniformLocation(pRefine, "uVecTexel"), 1f / vw, 1f / vh);
-        drawQuad(pRefine);
+        use(prog, IDENTITY);
+        bind(prog, "uA", 0, a.luma4);
+        bind(prog, "uB", 1, b.luma4);
+        bind(prog, "uCoarse", 2, start);
+        GLES20.glUniform2f(GLES20.glGetUniformLocation(prog, "uTexel"), 1f / lw, 1f / lh);
+        GLES20.glUniform2f(GLES20.glGetUniformLocation(prog, "uVecTexel"), 1f / vw, 1f / vh);
+        drawQuad(prog);
     }
 
     private void smooth(int src, int dst, int vw, int vh) {
@@ -635,7 +704,15 @@ final class FrameGenGl {
             use(pDraw, IDENTITY);
             bind(pDraw, "uA", 0, b.rgba);
             drawQuad(pDraw);
-        } else if (mode == FrameTiming.MOTION && b.hasVec && pInterp != 0) {
+        } else if (mode == FrameTiming.MOTION && b.hasVec && b.vecLight && pInterpLight != 0) {
+            use(pInterpLight, IDENTITY);
+            bind(pInterpLight, "uA", 0, a.rgba);
+            bind(pInterpLight, "uB", 1, b.rgba);
+            bind(pInterpLight, "uVec", 2, b.vecLinear);
+            GLES20.glUniform2f(GLES20.glGetUniformLocation(pInterpLight, "uSize"), b.w, b.h);
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(pInterpLight, "uT"), t);
+            drawQuad(pInterpLight);
+        } else if (mode == FrameTiming.MOTION && b.hasVec && !b.vecLight && pInterp != 0) {
             use(pInterp, IDENTITY);
             bind(pInterp, "uA", 0, a.rgba);
             bind(pInterp, "uB", 1, b.rgba);
@@ -726,12 +803,12 @@ final class FrameGenGl {
     // ------------------------------------------------------------------ device check
 
     /**
-     * Times each pass at 1080p on this GPU. Returns {copyMs, blendMs, motionMs, interpMs}; a pass
-     * whose shaders don't compile reads -1. Must run on a thread with no other EGL context.
+     * Times each pass at 1080p on this GPU. Returns {copyMs, blendMs, motionMs, interpMs,
+     * lightMotionMs, lightInterpMs}; a pass whose shaders don't compile reads -1. Must run on a thread with no other EGL context.
      */
     static double[] benchmark(boolean[] highpOut) {
         FrameGenGl gl = new FrameGenGl();
-        double[] r = {-1, -1, -1, -1};
+        double[] r = {-1, -1, -1, -1, -1, -1};
         try {
             if (!gl.init()) {
                 return r;
@@ -778,8 +855,14 @@ final class FrameGenGl {
                 });
                 gl.downscale(b.rgba, w, h, b.luma4, div(w, 4), div(h, 4), true);
                 gl.downscale(b.luma4, div(w, 4), div(h, 4), b.luma16, div(w, 16), div(h, 16), false);
-                r[2] = pyramid + time(gl, 6, () -> gl.estimateMotion(a, b, tmpA, tmpB));
-                r[3] = time(gl, 20, () -> gl.output(dst, w, h, a, b, 0.5f, FrameTiming.MOTION));
+                if (gl.motionFull) {
+                    r[2] = pyramid + time(gl, 6, () -> gl.estimateMotion(a, b, tmpA, tmpB, false));
+                    r[3] = time(gl, 20, () -> gl.output(dst, w, h, a, b, 0.5f, FrameTiming.MOTION));
+                }
+                if (gl.motionLight) {
+                    r[4] = pyramid + time(gl, 6, () -> gl.estimateMotion(a, b, tmpA, tmpB, true));
+                    r[5] = time(gl, 20, () -> gl.output(dst, w, h, a, b, 0.5f, FrameTiming.MOTION));
+                }
                 deleteTextures(tmpA, tmpB);
             }
             a.free();

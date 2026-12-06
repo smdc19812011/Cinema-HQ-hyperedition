@@ -305,7 +305,9 @@ public final class FrameGen {
                 label(FrameTiming.OFF) + "\nNo processing. Turn on Motion Plus / TruMotion / Motionflow / MEMC on the TV.",
                 label(FrameTiming.BLEND) + "\n" + (c.blend ? "Mixes neighbouring frames. Smoother, with some ghosting."
                         : "Not recommended: " + c.blendWhy + ". Select to try anyway."),
-                label(FrameTiming.MOTION) + "\n" + (c.motion ? "Follows movement between frames. Smoothest; may smear fast motion."
+                label(FrameTiming.MOTION) + "\n" + (c.motion ? (c.motionLight
+                        ? "Follows movement between frames, in a lighter version that suits this TV."
+                        : "Follows movement between frames. Smoothest; may smear fast motion.")
                         : "Not recommended: " + c.motionWhy + ". Select to try anyway.")};
         ArrayAdapter<String> adapter = new ArrayAdapter<String>(ctx, android.R.layout.simple_list_item_single_choice,
                 text) {
@@ -353,7 +355,7 @@ public final class FrameGen {
     }
 
     private static String deviceKey() {
-        return Build.FINGERPRINT + "/" + Build.VERSION.SDK_INT + "/v1";
+        return Build.FINGERPRINT + "/" + Build.VERSION.SDK_INT + "/v2"; // v2: light motion timings
     }
 
     private static FrameTiming.Capability cachedCapability() {
@@ -362,7 +364,7 @@ public final class FrameGen {
             return null;
         }
         return new FrameTiming.Capability(p.getBoolean("blend", false), p.getString("blendWhy", null),
-                p.getBoolean("motion", false), p.getString("motionWhy", null));
+                p.getBoolean("motion", false), p.getString("motionWhy", null), p.getBoolean("motionLight", false));
     }
 
     static FrameTiming.Capability checkDevice(Context ctx) {
@@ -370,13 +372,16 @@ public final class FrameGen {
         boolean[] highp = {false};
         double[] ms = FrameGenGl.benchmark(highp);
         boolean gles2 = ms[0] >= 0 || ms[1] >= 0;
-        FrameTiming.Capability c = FrameTiming.evaluate(hz, gles2, highp[0], ms[0], ms[1], ms[2], ms[3]);
+        FrameTiming.Capability c = FrameTiming.evaluate(hz, gles2, highp[0], ms[0], ms[1], ms[2], ms[3], ms[4], ms[5]);
         Log.i(TAG, "device check: " + hz + " Hz, highp=" + highp[0] + ", copy " + ms[0] + " ms, blend " + ms[1]
-                + " ms, motion " + ms[2] + " ms, interpolate " + ms[3] + " ms -> blend " + c.blend + ", motion " + c.motion);
+                + " ms, motion " + ms[2] + " ms, interpolate " + ms[3] + " ms, light motion " + ms[4]
+                + " ms, light interpolate " + ms[5] + " ms -> blend " + c.blend + ", motion " + c.motion
+                + (c.motionLight ? " (light)" : ""));
         SharedPreferences p = prefs();
         if (p != null) {
             p.edit().putString("checked", deviceKey()).putBoolean("blend", c.blend).putString("blendWhy", c.blendWhy)
-                    .putBoolean("motion", c.motion).putString("motionWhy", c.motionWhy).apply();
+                    .putBoolean("motion", c.motion).putString("motionWhy", c.motionWhy)
+                    .putBoolean("motionLight", c.motionLight).apply();
         }
         return c;
     }
@@ -422,6 +427,8 @@ public final class FrameGen {
         volatile boolean released;
         /** Frames drawn to the screen so far (read by the FPS overlay). */
         volatile long presents;
+        /** Motion interpolation runs in its light version (GL thread only). */
+        private boolean light;
 
         private final HandlerThread thread;
         private final Handler handler;
@@ -494,6 +501,10 @@ public final class FrameGen {
             gl = new FrameGenGl();
             if (!gl.init() || !gl.compile(mode == FrameTiming.MOTION) || !gl.attachWindow(real)) {
                 throw new IllegalStateException("GL set-up failed");
+            }
+            if (mode == FrameTiming.MOTION) {
+                FrameTiming.Capability c = cachedCapability();
+                light = !gl.motionFull || (gl.motionLight && c != null && c.motionLight);
             }
             if (Build.VERSION.SDK_INT >= 30) {
                 try {
@@ -584,7 +595,7 @@ public final class FrameGen {
                 if (prev.w == w && prev.h == h && prev.seq == slot.seq - 1
                         && t - prev.ts <= FrameTiming.MAX_INTERVAL_NS) {
                     ensureScratch(w, h);
-                    gl.estimateMotion(prev, slot, tmpA, tmpB);
+                    gl.estimateMotion(prev, slot, tmpA, tmpB, light);
                 }
             }
             ring[count++] = slot;
@@ -600,7 +611,7 @@ public final class FrameGen {
             interpolating = interval == 0 || FrameTiming.interpolates(interval);
             if (was != interpolating || seq == 1) {
                 Log.i(TAG, interpolating ? "generating frames" : "no in-between frames (" + interval / 1000 + " us/frame)");
-                FpsOverlay.report(player, interpolating ? "working" : "not needed at this frame rate");
+                FpsOverlay.report(player, interpolating ? working() : "not needed at this frame rate");
             }
             setCounted(interpolating);
         }
@@ -649,8 +660,16 @@ public final class FrameGen {
                         missed += skipped;
                     }
                     if (FrameTiming.tooSlow(missed, vsyncs)) {
-                        passThrough("the GPU couldn't keep up", true);
-                        return;
+                        if (mode == FrameTiming.MOTION && !light && gl.motionLight) {
+                            light = true; // try the light version before giving up
+                            vsyncs = 0;
+                            missed = 0;
+                            Log.i(TAG, "GPU falling behind: switching to light motion interpolation");
+                            FpsOverlay.report(player, working());
+                        } else {
+                            passThrough("the GPU couldn't keep up", true);
+                            return;
+                        }
                     }
                     if (vsyncs >= 240) {
                         vsyncs /= 2;
@@ -685,6 +704,10 @@ public final class FrameGen {
             } catch (Throwable e) {
                 Log.w(TAG, "draw failed: " + e);
             }
+        }
+
+        private String working() {
+            return light ? "working (light)" : "working";
         }
 
         /** Stops drawing and gives the real surface back to the player. */

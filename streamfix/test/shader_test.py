@@ -34,7 +34,8 @@ def compile_prog(frag):
         raise SystemExit("link failed: " + gl.glGetProgramInfoLog(p).decode())
     return p
 
-P = {k: compile_prog(k + ".frag") for k in ["luma_down", "me_coarse", "me_refine", "me_fine", "smooth", "interp", "blend", "draw"]}
+P = {k: compile_prog(k + ".frag") for k in ["luma_down", "me_coarse", "me_refine", "me_fine", "smooth", "interp", "blend", "draw",
+                                         "me_coarse_light", "me_refine_light", "smooth_linear", "interp_light"]}
 IDENT = np.eye(4, dtype=np.float32)
 quad = np.array([-1, -1, 1, -1, -1, 1, 1, 1], dtype=np.float32)
 fbo = gl.glGenFramebuffers(1)
@@ -123,9 +124,26 @@ def motion(fa, fb):
     run(P["smooth"], out, vw, vh, [("uVec", ta)], {"uVecTexel": (1 / vw, 1 / vh)})
     return out, read(vw, vh)
 
+def motion_light(fa, fb):
+    vw, vh = div(W, 16), div(H, 16)
+    ta, tb, out = tex(vw, vh, False), tex(vw, vh, False), tex(vw, vh, True)
+    run(P["me_coarse_light"], ta, vw, vh, [("uA", fa[2]), ("uB", fb[2])], {"uTexel": (1 / vw, 1 / vh)})
+    run(P["smooth"], tb, vw, vh, [("uVec", ta)], {"uVecTexel": (1 / vw, 1 / vh)})
+    for src_, dst_ in ((tb, ta), (ta, tb)):
+        run(P["me_refine_light"], dst_, vw, vh, [("uA", fa[1]), ("uB", fb[1]), ("uCoarse", src_)],
+            {"uTexel": (1 / div(W, 4), 1 / div(H, 4)), "uVecTexel": (1 / vw, 1 / vh)})
+    run(P["smooth_linear"], out, vw, vh, [("uVec", tb)], {"uVecTexel": (1 / vw, 1 / vh), "uSize": (W, H)})
+    return out, read(vw, vh)
+
+def unpack_light(px):
+    b = px.astype(np.float64)
+    return (b[..., 0] - 128) * 0.5 / W, (b[..., 1] - 128) * 0.5 / H
+
 def interp(fa, fb, vec, t, prog="interp"):
     dst = tex(W, H, True)
-    if prog == "interp":
+    if prog == "interp_light":
+        run(P["interp_light"], dst, W, H, [("uA", fa[0]), ("uB", fb[0]), ("uVec", vec)], {"uSize": (W, H), "uT": (t,)})
+    elif prog == "interp":
         run(P["interp"], dst, W, H, [("uA", fa[0]), ("uB", fb[0]), ("uVec", vec)],
             {"uVecSize": (div(W, 16), div(H, 16)), "uT": (t,)})
     else:
@@ -165,6 +183,26 @@ for (dx, dy) in [(12, -6), (-30, 20), (3.5, 1.25), (0, 0)]:
     p3 = psnr(interp(fa, fb, vec, 0.3), t3)
     check("t=0.3 (%g, %g)" % (dx, dy), p3 >= (30 if (dx, dy) != (0, 0) else 40), "%.1f dB" % p3)
 
+# Light version (slower GPUs): coarser but still well ahead of blending.
+for (dx, dy) in [(12, -6), (-30, 20), (3.5, 1.25), (0, 0)]:
+    A = view(0, 0); B = view(-dx, -dy)
+    fa, fb = frame(A), frame(B)
+    vec, px = motion_light(fa, fb)
+    vx, vy = unpack_light(px)
+    inner = (slice(4, -4), slice(4, -4))
+    mx, my = np.median(vx[inner]) * W, np.median(vy[inner]) * H
+    good = np.mean((np.abs(vx[inner] * W - dx) <= 1.5) & (np.abs(vy[inner] * H - dy) <= 1.5))
+    check("light ME shift (%g, %g)" % (dx, dy), abs(mx - dx) <= 1.0 and abs(my - dy) <= 1.0 and good > 0.85,
+          "median (%.2f, %.2f) px, %.0f%% of blocks within 1.5 px" % (mx, my, good * 100))
+    truth = view(-dx / 2, -dy / 2)
+    pm = psnr(interp(fa, fb, vec, 0.5, "interp_light"), truth)
+    pb = psnr(interp(fa, fb, vec, 0.5, "blend"), truth)
+    ok = (pm >= 25 and pm >= pb + 6) if (dx, dy) != (0, 0) else (pm >= 40 and pm >= pb - 0.01)
+    check("light in-between frame (%g, %g)" % (dx, dy), ok,
+          "light motion %.1f dB vs blend %.1f dB against the true middle frame" % (pm, pb))
+    p3 = psnr(interp(fa, fb, vec, 0.3, "interp_light"), view(-dx * 0.3, -dy * 0.3))
+    check("light t=0.3 (%g, %g)" % (dx, dy), p3 >= (25 if (dx, dy) != (0, 0) else 40), "%.1f dB" % p3)
+
 # Object moving over a still background (things uncovered/covered): must still beat blending.
 bgA = view(0, 0)
 obj = scene(9)[:160, :200]
@@ -175,5 +213,8 @@ fa, fb = frame(A), frame(B)
 vec, _ = motion(fa, fb)
 pm, pb = psnr(interp(fa, fb, vec, 0.5), M), psnr(interp(fa, fb, vec, 0.5, "blend"), M)
 check("moving object over still background", pm > pb + 3, "motion %.1f dB vs blend %.1f dB" % (pm, pb))
+vec, _ = motion_light(fa, fb)
+pl = psnr(interp(fa, fb, vec, 0.5, "interp_light"), M)
+check("light: moving object over still background", pl > pb + 2, "light motion %.1f dB vs blend %.1f dB" % (pl, pb))
 print("ALL PASS" if fails == 0 else "%d FAILED" % fails)
 sys.exit(1 if fails else 0)

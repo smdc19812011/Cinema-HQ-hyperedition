@@ -76,7 +76,7 @@ final class FrameRateMatch {
                 decided = false;
             }
             String state = FpsOverlay.state;
-            boolean working = "working".equals(state);
+            boolean working = FrameTiming.isWorking(state);
             if (decided && skippedForFrameGen && !working) {
                 decided = false; // frame generation stopped: match the video after all
             }

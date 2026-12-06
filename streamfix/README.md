@@ -123,6 +123,19 @@ a different key from the official app.
   check can be too cautious and frame generation falls back to normal playback anyway if it can't
   start or keep up. The result is saved, so the check runs again only after a system update.
 - A change applies to the next video you play.
+- **Light motion interpolation** (v6.4) for slower TVs: motion interpolation has a full and a
+  light version, and picks one automatically. The device check times both. If only the light one
+  fits, motion interpolation stays selectable and runs light ("in a lighter version that suits
+  this TV"). If the full version starts falling behind during a video, it switches to light
+  before giving up, and only turns off if light can't keep up either. The FPS box shows
+  `working (light)` when it's in use.
+- The light version does a smaller first search, skips the full-size fine-tuning pass, and draws
+  each in-between frame from 3 texture reads per pixel instead of 8. On the software GPU used for
+  testing it took about 42% of the full version's GPU time (motion search 40%, in-between frames
+  56%, close to plain blending). Its motion is accurate to about 1 px instead of a fraction of a
+  pixel, and it handles movement up to 64 px between frames.
+- Updating re-runs the device check once, the next time you open the setting, so it can time the
+  light version.
 - Frame generation skips, and plays normally:
   - 4K and anything else larger than 1080p
   - HDR (HDR10, HLG) and DRM-protected video
@@ -247,7 +260,7 @@ server. All 15 tests pass:
 | Remove and Clear All on the queue screen | change only the queue |
 
 `test/FrameGenTest.java` checks frame generation's timing and device decisions, match frame rate's
-display mode choice, and the FPS display. All 50 tests pass:
+display mode choice, and the FPS display. All 53 tests pass:
 
 | Test | Result |
 |---|---|
@@ -255,7 +268,8 @@ display mode choice, and the FPS display. All 50 tests pass:
 | Measuring the frame rate | 24/25/30 fps get in-between frames, 50/60 fps don't; one late frame doesn't change the result |
 | Which videos skip it | HDR10, HLG, 4K, 60 fps and protected video skip; 1080p SDR 24 fps, portrait 1080×1920 and unknown formats go through |
 | GPU falling behind | turns off at 1 in 5 refreshes missed; not judged on the first second |
-| Device check → greyed-out choices | fast GPU: both; mid-range: blending only; slow GPU or 30 Hz screen: neither; no high-precision shaders or rejected shaders: blending only |
+| Device check with light timings | fast GPU: full motion; mid-range: light motion; lower: blending only, and Try anyway starts light; driver that only takes the light shaders: light motion; `working (light)` counts as working |
+| Device check → dimmed choices | slow GPU or 30 Hz screen: neither; no high-precision shaders or rejected shaders: blending only |
 | Defaults | off; player's normal 50 ms hand-over when nothing runs |
 | 24 fps on 60 Hz, 30 on 60, 25 on 50, with 120 ms hand-over | next real frame in hand for 100% of refreshes, timing always moving forward |
 | Same with the old 50 ms hand-over | only 28% of refreshes |
@@ -265,7 +279,8 @@ display mode choice, and the FPS display. All 50 tests pass:
 | FPS display status | follows the current video only; keeps the skip reason when the player gets its surface back; clears when the player lets go of the surface; off by default |
 
 `test/shader_test.py` runs the shipped shaders on Mesa's software OpenGL ES 2 with test frames
-of known motion (write the shaders out first with `test/DumpShaders.java`). All 13 checks pass:
+of known motion (write the shaders out first with `test/DumpShaders.java`). All 26 checks pass,
+13 for each version:
 
 | Test | Result |
 |---|---|
@@ -274,6 +289,8 @@ of known motion (write the shaders out first with `test/DumpShaders.java`). All 
 | In-between frame at 30% of the way | 56.8, 58.9, 50.6 dB |
 | Still picture | identical to frame blending (no invented motion) |
 | Object moving over a still background | 27.0 dB vs 21.5 dB for frame blending |
+| Light version: same moving pictures | motion within 1.5 px for 100% of blocks; halfway frames 48.0, 48.5, 47.2 dB; still picture identical to blending |
+| Light version: object over a still background | 25.2 dB vs 21.5 dB for frame blending |
 
 `test/Verify.java` type-checks every patched method in the built APK (converted with dex2jar),
 a check like the one Android runs when it loads the app. All patched code passes. The only

@@ -119,19 +119,28 @@ public class FrameGenTest {
         check("G3 not judged on the first second", !FrameTiming.tooSlow(50, 60), "");
 
         // ---- device check -> greyed-out choices
-        FrameTiming.Capability fast = FrameTiming.evaluate(60f, true, true, 1.0, 2.0, 4.0, 4.5);
-        check("D1 fast GPU: both modes", fast.blend && fast.motion, "");
-        FrameTiming.Capability mid = FrameTiming.evaluate(60f, true, true, 1.5, 3.0, 9.0, 7.0);
-        check("D2 mid GPU: blending only", mid.blend && !mid.motion && mid.motionWhy.contains("too slow"), mid.motionWhy);
-        FrameTiming.Capability slow = FrameTiming.evaluate(60f, true, true, 4.0, 11.0, 20.0, 15.0);
-        check("D3 slow GPU: neither", !slow.blend && !slow.motion, slow.blendWhy);
-        FrameTiming.Capability hz = FrameTiming.evaluate(30f, true, true, 1, 1, 1, 1);
-        check("D4 30 Hz screen: neither", !hz.blend && !hz.motion && hz.blendWhy.contains("50/60 Hz"), hz.blendWhy);
-        FrameTiming.Capability noHighp = FrameTiming.evaluate(60f, true, false, 1, 2, 4, 4);
-        check("D5 no high precision: blending only", noHighp.blend && !noHighp.motion, noHighp.motionWhy);
-        FrameTiming.Capability broken = FrameTiming.evaluate(60f, true, true, 1, 2, -1, -1);
-        check("D6 motion shaders rejected: blending only", broken.blend && !broken.motion
+        FrameTiming.Capability fast = FrameTiming.evaluate(60f, true, true, 1.0, 2.0, 4.0, 4.5, 2.0, 2.5);
+        check("D1 fast GPU: both modes, full motion", fast.blend && fast.motion && !fast.motionLight, "");
+        FrameTiming.Capability mid = FrameTiming.evaluate(60f, true, true, 1.5, 3.0, 9.0, 7.0, 4.0, 4.0);
+        check("D2 mid GPU: motion in its light version", mid.blend && mid.motion && mid.motionLight, mid.motionWhy);
+        FrameTiming.Capability lower = FrameTiming.evaluate(60f, true, true, 1.5, 3.0, 9.0, 7.0, 6.0, 8.0);
+        check("D3 lower GPU: blending only, try-anyway uses light", lower.blend && !lower.motion && lower.motionLight
+                && lower.motionWhy.contains("too slow"), lower.motionWhy);
+        FrameTiming.Capability slow = FrameTiming.evaluate(60f, true, true, 4.0, 11.0, 20.0, 15.0, 12.0, 11.0);
+        check("D4 slow GPU: neither", !slow.blend && !slow.motion, slow.blendWhy);
+        FrameTiming.Capability hz = FrameTiming.evaluate(30f, true, true, 1, 1, 1, 1, 1, 1);
+        check("D5 30 Hz screen: neither", !hz.blend && !hz.motion && hz.blendWhy.contains("50/60 Hz"), hz.blendWhy);
+        FrameTiming.Capability noHighp = FrameTiming.evaluate(60f, true, false, 1, 2, 4, 4, 2, 2);
+        check("D6 no high precision: blending only, try-anyway uses light", noHighp.blend && !noHighp.motion
+                && noHighp.motionLight, noHighp.motionWhy);
+        FrameTiming.Capability broken = FrameTiming.evaluate(60f, true, true, 1, 2, -1, -1, -1, -1);
+        check("D7 motion shaders rejected: blending only", broken.blend && !broken.motion
                 && broken.motionWhy.contains("driver"), broken.motionWhy);
+        FrameTiming.Capability onlyLight = FrameTiming.evaluate(60f, true, true, 1, 2, -1, -1, 2, 2);
+        check("D8 driver takes only the light shaders: light motion", onlyLight.motion && onlyLight.motionLight, "");
+        check("D9 working (light) counts as working", FrameTiming.isWorking("working (light)")
+                && FrameTiming.overlayText(60, 24, 0, FrameTiming.MOTION, "working (light)", 0f).startsWith("60 fps (video 24"),
+                "");
 
         // ---- settings default and hooks without a device
         check("S1 off by default", FrameGen.mode() == FrameTiming.OFF, "");

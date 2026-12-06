@@ -112,23 +112,29 @@ final class FrameTiming {
         final boolean motion;
         final String blendWhy;
         final String motionWhy;
+        /** Motion interpolation should start in its light version (only that fits, or try-anyway). */
+        final boolean motionLight;
 
-        Capability(boolean blend, String blendWhy, boolean motion, String motionWhy) {
+        Capability(boolean blend, String blendWhy, boolean motion, String motionWhy, boolean motionLight) {
             this.blend = blend;
             this.blendWhy = blendWhy;
             this.motion = motion;
             this.motionWhy = motionWhy;
+            this.motionLight = motionLight;
         }
     }
 
     /**
      * Decides which modes the device can run. Times are GPU milliseconds measured at 1080p:
      * {@code copyMs} to take in one decoded frame, {@code blendMs} / {@code interpMs} to draw one
-     * output frame, {@code motionMs} to estimate motion for one pair of frames. A negative time
-     * means that step failed (shader didn't compile, for example).
+     * output frame, {@code motionMs} to estimate motion for one pair of frames; the {@code light}
+     * pair is the same for light motion interpolation. A negative time means that step failed
+     * (shader didn't compile, for example). Motion interpolation is available if either version
+     * fits; it starts light when only the light one does.
      */
     static Capability evaluate(float maxDisplayHz, boolean gles2, boolean highp, double copyMs, double blendMs,
-                               double motionMs, double interpMs) {
+                               double motionMs, double interpMs, double lightMotionMs, double lightInterpMs) {
+        boolean lightRuns = copyMs >= 0 && lightMotionMs >= 0 && lightInterpMs >= 0;
         String common = null;
         if (maxDisplayHz < 49f) {
             common = "the screen can't run at 50/60 Hz";
@@ -136,7 +142,7 @@ final class FrameTiming {
             common = "no OpenGL ES 2 support";
         }
         if (common != null) {
-            return new Capability(false, common, false, common);
+            return new Capability(false, common, false, common, lightRuns);
         }
         String blendWhy = null;
         if (copyMs < 0 || blendMs < 0) {
@@ -144,20 +150,35 @@ final class FrameTiming {
         } else {
             double perSecond = 30 * copyMs + 60 * blendMs;
             if (perSecond > GPU_BUDGET_MS_PER_S) {
-                blendWhy = "the GPU is too slow (" + Math.round(perSecond / 10) + "% busy at 1080p)";
+                blendWhy = busy(perSecond);
             }
         }
+        double full = copyMs >= 0 && motionMs >= 0 && interpMs >= 0
+                ? 30 * (copyMs + motionMs) + 60 * interpMs : -1;
+        double light = lightRuns ? 30 * (copyMs + lightMotionMs) + 60 * lightInterpMs : -1;
         String motionWhy;
+        boolean useLight;
         if (!highp) {
             motionWhy = "the GPU lacks high-precision shaders";
-        } else if (copyMs < 0 || motionMs < 0 || interpMs < 0) {
+            useLight = lightRuns;
+        } else if (full >= 0 && full <= GPU_BUDGET_MS_PER_S) {
+            motionWhy = null;
+            useLight = false;
+        } else if (light >= 0 && light <= GPU_BUDGET_MS_PER_S) {
+            motionWhy = null;
+            useLight = true;
+        } else if (full < 0 && light < 0) {
             motionWhy = "the graphics driver rejected it";
+            useLight = false;
         } else {
-            double perSecond = 30 * (copyMs + motionMs) + 60 * interpMs;
-            motionWhy = perSecond > GPU_BUDGET_MS_PER_S
-                    ? "the GPU is too slow (" + Math.round(perSecond / 10) + "% busy at 1080p)" : null;
+            useLight = light >= 0;
+            motionWhy = busy(useLight ? light : full);
         }
-        return new Capability(blendWhy == null, blendWhy, motionWhy == null, motionWhy);
+        return new Capability(blendWhy == null, blendWhy, motionWhy == null, motionWhy, useLight);
+    }
+
+    private static String busy(double msPerSecond) {
+        return "the GPU is too slow (" + Math.round(msPerSecond / 10) + "% busy at 1080p)";
     }
 
     /** Frames per second, rounded, from a frame count over a time span; 0 for no time. */
@@ -172,7 +193,7 @@ final class FrameTiming {
      * (left out when 0).
      */
     static String overlayText(int shownFps, int videoFps, int dropped, int mode, String state, float displayHz) {
-        boolean working = mode != OFF && "working".equals(state);
+        boolean working = mode != OFF && isWorking(state);
         StringBuilder b = new StringBuilder();
         b.append(working ? shownFps : videoFps).append(" fps");
         if (working) {
@@ -192,6 +213,11 @@ final class FrameTiming {
             b.append("\nDropped frames: ").append(dropped);
         }
         return b.toString();
+    }
+
+    /** Frame generation status "working" or "working (light)". */
+    static boolean isWorking(String state) {
+        return state != null && state.startsWith("working");
     }
 
     /** 60, 50, 23.976, 59.94: whole numbers without decimals, others to 3 places without trailing zeros. */
