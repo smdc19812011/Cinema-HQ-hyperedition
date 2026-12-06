@@ -117,9 +117,11 @@ a different key from the official app.
     two frames and draws the in-between frames along that path. It's the smoothest option, but
     fast or complex motion can smear, as with any frame interpolation.
 - Opening the setting first checks what the device can do: it times each step on the GPU at 1080p
-  and reads the highest refresh rate the screen supports. Choices the device can't run are greyed
-  out, with the reason underneath (for example, the GPU is too slow or the screen can't run at
-  50/60 Hz). The result is saved, so the check runs again only after a system update.
+  and reads the highest refresh rate the screen supports. Choices the check advises against are
+  dimmed, with the reason underneath (for example, the GPU is too slow or the screen can't run at
+  50/60 Hz). You can still select one: a **Try anyway** prompt explains the risk first, since the
+  check can be too cautious and frame generation falls back to normal playback anyway if it can't
+  start or keep up. The result is saved, so the check runs again only after a system update.
 - A change applies to the next video you play.
 - Frame generation skips, and plays normally:
   - 4K and anything else larger than 1080p

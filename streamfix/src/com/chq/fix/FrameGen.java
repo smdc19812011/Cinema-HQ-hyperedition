@@ -260,36 +260,27 @@ public final class FrameGen {
         t.start();
     }
 
-    private static void showChooser(Context ctx, FrameTiming.Capability c) {
+    /**
+     * The three choices. Ones the device check advises against stay selectable but look dimmed and
+     * ask for confirmation first ("Try anyway"): the check can be too cautious, and frame generation
+     * already falls back to normal playback if it can't start or the GPU falls behind.
+     */
+    private static void showChooser(final Context ctx, FrameTiming.Capability c) {
         final int[] modes = {FrameTiming.OFF, FrameTiming.BLEND, FrameTiming.MOTION};
-        final boolean[] enabled = {true, c.blend, c.motion};
+        final boolean[] recommended = {true, c.blend, c.motion};
+        final String[] why = {null, c.blendWhy, c.motionWhy};
         final String[] text = {
                 label(FrameTiming.OFF) + "\nNo processing. Turn on Motion Plus / TruMotion / Motionflow / MEMC on the TV.",
                 label(FrameTiming.BLEND) + "\n" + (c.blend ? "Mixes neighbouring frames. Smoother, with some ghosting."
-                        : "Not available: " + c.blendWhy),
+                        : "Not recommended: " + c.blendWhy + ". Select to try anyway."),
                 label(FrameTiming.MOTION) + "\n" + (c.motion ? "Follows movement between frames. Smoothest; may smear fast motion."
-                        : "Not available: " + c.motionWhy)};
-        int current = mode();
-        if (!enabled[current]) {
-            current = FrameTiming.OFF;
-        }
+                        : "Not recommended: " + c.motionWhy + ". Select to try anyway.")};
         ArrayAdapter<String> adapter = new ArrayAdapter<String>(ctx, android.R.layout.simple_list_item_single_choice,
                 text) {
             @Override
-            public boolean areAllItemsEnabled() {
-                return false;
-            }
-
-            @Override
-            public boolean isEnabled(int position) {
-                return enabled[position];
-            }
-
-            @Override
             public View getView(int position, View convertView, ViewGroup parent) {
                 View v = super.getView(position, convertView, parent);
-                v.setEnabled(enabled[position]);
-                v.setAlpha(enabled[position] ? 1f : 0.4f);
+                v.setAlpha(recommended[position] ? 1f : 0.6f);
                 if (v instanceof TextView) {
                     ((TextView) v).setSingleLine(false);
                 }
@@ -298,18 +289,35 @@ public final class FrameGen {
         };
         new AlertDialog.Builder(ctx)
                 .setTitle("Frame generation")
-                .setSingleChoiceItems(adapter, current, (dialog, which) -> {
-                    if (enabled[which]) {
-                        setMode(modes[which]);
-                        dialog.dismiss();
-                        if (modes[which] != FrameTiming.OFF) {
-                            Toast.makeText(ctx, "Applies to the next video you play. 4K, HDR and 50/60 fps video "
-                                    + "plays unchanged.", Toast.LENGTH_LONG).show();
-                        }
+                .setSingleChoiceItems(adapter, mode(), (dialog, which) -> {
+                    dialog.dismiss();
+                    if (recommended[which]) {
+                        choose(ctx, modes[which]);
+                    } else {
+                        confirmTryAnyway(ctx, modes[which], why[which]);
                     }
                 })
                 .setNegativeButton(android.R.string.cancel, null)
                 .show();
+    }
+
+    private static void confirmTryAnyway(final Context ctx, final int mode, String why) {
+        new AlertDialog.Builder(ctx)
+                .setTitle("Try " + label(mode) + "?")
+                .setMessage("The device check says " + (why == null ? "this device may not run it" : why)
+                        + ".\n\nVideo may stutter, or frame generation may not start. If the TV can't keep up "
+                        + "during a video, it turns itself off and the video plays normally.")
+                .setPositiveButton("Try anyway", (dialog, which) -> choose(ctx, mode))
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    private static void choose(Context ctx, int mode) {
+        setMode(mode);
+        if (mode != FrameTiming.OFF) {
+            Toast.makeText(ctx, "Applies to the next video you play. 4K, HDR and 50/60 fps video plays unchanged.",
+                    Toast.LENGTH_LONG).show();
+        }
     }
 
     private static String deviceKey() {
