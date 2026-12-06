@@ -67,6 +67,9 @@ public final class FrameGen {
             }
             int mode = mode();
             FpsOverlay.track(player, (Surface) out, mode);
+            if (matchFrameRate()) {
+                FrameRateMatch.wake();
+            }
             if (mode == FrameTiming.OFF || PASS_THROUGH.contains(out)) {
                 return out;
             }
@@ -129,6 +132,28 @@ public final class FrameGen {
             showFpsCache = b;
         }
         return b;
+    }
+
+    private static volatile Boolean matchFrameRateCache;
+
+    static boolean matchFrameRate() {
+        Boolean b = matchFrameRateCache;
+        if (b == null) {
+            SharedPreferences p = prefs();
+            b = p != null && p.getBoolean("match_frame_rate", false);
+            matchFrameRateCache = b;
+        }
+        return b;
+    }
+
+    static void setMatchFrameRate(boolean on) {
+        matchFrameRateCache = on;
+        SharedPreferences p = prefs();
+        if (p != null) {
+            p.edit().putBoolean("match_frame_rate", on).apply();
+        }
+        bumpComposeVersion();
+        FrameRateMatch.wake();
     }
 
     static void setShowFps(boolean on) {
@@ -213,6 +238,13 @@ public final class FrameGen {
                 return Unit.INSTANCE;
             };
             ic.s0.p("Frame generation", label(mode()), v0.f.e(), null, click, composer, 0, 0x8);
+            Function0 matchClick = () -> {
+                setMatchFrameRate(!matchFrameRate());
+                return Unit.INSTANCE;
+            };
+            ic.s0.p("Match frame rate", matchFrameRate()
+                    ? "On: switches the TV to suit each video, e.g. 24 Hz for films. The screen may go dark for a moment"
+                    : "Off", v0.f.e(), null, matchClick, composer, 0, 0x8);
             Function0 fpsClick = () -> {
                 setShowFps(!showFps());
                 return Unit.INSTANCE;

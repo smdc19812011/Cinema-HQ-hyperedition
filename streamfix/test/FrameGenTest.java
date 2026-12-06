@@ -157,18 +157,18 @@ public class FrameGenTest {
         check("O1 frame rate from counts", FrameTiming.rate(24, 1_000_000_000L) == 24
                 && FrameTiming.rate(61, 1_016_700_000L) == 60 && FrameTiming.rate(0, 1_000_000_000L) == 0
                 && FrameTiming.rate(10, 0) == 0, "");
-        String working = FrameTiming.overlayText(60, 24, 0, FrameTiming.MOTION, "working");
+        String working = FrameTiming.overlayText(60, 24, 0, FrameTiming.MOTION, "working", 0f);
         check("O2 working: screen and video rates", working.equals(
                 "60 fps (video 24 fps)\nFrame generation: motion interpolation \u00b7 working"), working);
-        String off = FrameTiming.overlayText(0, 24, 0, FrameTiming.OFF, null);
+        String off = FrameTiming.overlayText(0, 24, 0, FrameTiming.OFF, null, 0f);
         check("O3 setting off", off.equals("24 fps\nFrame generation: off"), off);
-        String hdr = FrameTiming.overlayText(0, 24, 0, FrameTiming.BLEND, "not used: HDR video");
+        String hdr = FrameTiming.overlayText(0, 24, 0, FrameTiming.BLEND, "not used: HDR video", 0f);
         check("O4 skipped video shows why, and the video's own rate",
                 hdr.equals("24 fps\nFrame generation: frame blending \u00b7 not used: HDR video"), hdr);
-        String stopped = FrameTiming.overlayText(0, 30, 7, FrameTiming.MOTION, "stopped: the GPU couldn't keep up");
+        String stopped = FrameTiming.overlayText(0, 30, 7, FrameTiming.MOTION, "stopped: the GPU couldn't keep up", 0f);
         check("O5 dropped frames listed only when there are some", stopped.endsWith("\nDropped frames: 7")
                 && !working.contains("Dropped"), stopped);
-        check("O6 status before anything is known", FrameTiming.overlayText(0, 0, 0, FrameTiming.BLEND, null)
+        check("O6 status before anything is known", FrameTiming.overlayText(0, 0, 0, FrameTiming.BLEND, null, 0f)
                 .endsWith("frame blending \u00b7 starting"), "");
         Object player = new Object();
         android.view.Surface surface = blankSurface();
@@ -187,6 +187,32 @@ public class FrameGenTest {
                 && FpsOverlay.player == null && FpsOverlay.surface == null,
                 starting + " " + kept + " " + reason + " " + stillShown);
         check("O8 Show FPS off by default", !FrameGen.showFps(), "");
+        String display = FrameTiming.overlayText(0, 24, 0, FrameTiming.OFF, null, 23.976f);
+        check("O9 display refresh rate shown", display.equals("24 fps\nFrame generation: off\nDisplay: 23.976 Hz")
+                && FrameTiming.hz(60f).equals("60") && FrameTiming.hz(59.94f).equals("59.94"), display);
+
+        // ---- match frame rate (display mode for the video)
+        float[] tv = {60f, 50f, 24f, 23.976f, 59.94f, 30f, 25f, 60f};
+        int[] w = {3840, 3840, 3840, 3840, 3840, 3840, 3840, 1920};
+        int[] h = {2160, 2160, 2160, 2160, 2160, 2160, 2160, 1080};
+        check("M1 23.976 fps film -> 23.976 Hz", FrameTiming.pickDisplayMode(23.976f, tv, w, h, 0) == 3, "");
+        check("M2 24 fps -> 24 Hz", FrameTiming.pickDisplayMode(24f, tv, w, h, 0) == 2, "");
+        check("M3 25 fps -> 50 Hz, not 25", FrameTiming.pickDisplayMode(25f, tv, w, h, 0) == 1,
+                "" + FrameTiming.pickDisplayMode(25f, tv, w, h, 0));
+        check("M4 29.97 fps -> 59.94 Hz", FrameTiming.pickDisplayMode(29.97f, tv, w, h, 0) == 4, "");
+        check("M5 30 / 60 fps already fit 60 Hz: no switch", FrameTiming.pickDisplayMode(30f, tv, w, h, 0) == 0
+                && FrameTiming.pickDisplayMode(60f, tv, w, h, 0) == 0, "");
+        float[] basic = {60f, 50f, 24f};
+        int[] bw = {1920, 1920, 1920};
+        int[] bh = {1080, 1080, 1080};
+        check("M6 23.976 fps without a 23.976 Hz mode -> 24 Hz", FrameTiming.pickDisplayMode(23.976f, basic, bw, bh, 0) == 2, "");
+        check("M7 nothing fits 23.976 fps on a 50/60 Hz-only TV: left alone",
+                FrameTiming.pickDisplayMode(23.976f, new float[]{60f, 50f}, new int[]{1920, 1920}, new int[]{1080, 1080}, 0) == -1, "");
+        check("M8 resolution never changes", FrameTiming.pickDisplayMode(24f, tv, w, h, 7) == -1
+                && FrameTiming.pickDisplayMode(25f, tv, w, h, 7) == -1, "1080p mode list has only 60 Hz");
+        check("M9 unknown frame rate: left alone", FrameTiming.pickDisplayMode(-1f, tv, w, h, 0) == -1
+                && FrameTiming.pickDisplayMode(0f, tv, w, h, 0) == -1, "");
+        check("M10 off by default", !FrameGen.matchFrameRate(), "");
 
         System.out.println(failures == 0 ? "ALL PASS" : failures + " FAILED");
         System.exit(failures == 0 ? 0 : 1);

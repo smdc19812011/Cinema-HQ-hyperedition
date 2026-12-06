@@ -2,8 +2,8 @@
 
 An unofficial build of Cinema HQ v9.1 that fixes the stalls when you rewind, fast-forward, turn on
 captions or change audio language. v5 also adds **Media Queue** and **Continue Watching** to the
-main menu, and v6 adds optional **frame generation** to play 24/25/30 fps video at 50/60 fps, with
-an on-screen FPS display. It's for personal use: it isn't from or endorsed by Inside4ndroid, and it's signed with
+main menu, and v6 adds optional **frame generation** to play 24/25/30 fps video at 50/60 fps,
+**match frame rate** to switch the TV to each video's frame rate, and an on-screen FPS display. It's for personal use: it isn't from or endorsed by Inside4ndroid, and it's signed with
 a different key from the official app.
 
 **[`CinemaHQ-v9.1-streamfix.apk`](CinemaHQ-v9.1-streamfix.apk)** (v6)
@@ -137,6 +137,34 @@ a different key from the official app.
   after don't agree (things appearing or disappearing), it falls back towards the nearer real
   frame.
 
+**Match frame rate** (v6.3):
+
+- **Settings → Video → Match frame rate** (off by default) switches the TV's refresh rate to suit
+  each video while it plays, then switches back when the video ends. This is what other players
+  call auto frame rate (AFR). It removes the judder you get showing 24 fps films on a 60 Hz screen.
+- It picks a refresh rate that's a whole multiple of the video's frame rate, at the TV's current
+  resolution:
+
+  | Video | Display |
+  |---|---|
+  | 23.976 fps (most films and series) | 23.976 Hz, or 24 Hz if the TV has no 23.976 Hz mode |
+  | 24 fps | 24 Hz |
+  | 25 / 50 fps (PAL TV) | 50 Hz |
+  | 29.97 / 59.94 fps | 59.94 Hz |
+  | 30 / 60 fps | 60 Hz (usually no switch) |
+
+  If nothing fits (for example, a TV that only offers 50 and 60 Hz playing a film), or the video
+  doesn't state its frame rate, the display is left alone.
+- Most TVs go dark for a second or two when the refresh rate changes. That's the TV re-syncing.
+- It never changes the resolution.
+- It's skipped while frame generation is working on a video, because frame generation needs the
+  display at 50/60 Hz. When frame generation isn't used (4K, HDR, 50/60 fps video, or it switched
+  itself off), it matches the frame rate as normal. So 4K HDR films still get 23.976 Hz with both
+  on.
+- The TV decides whether to honour the request. Most Android TV devices do; a few ignore it or
+  only switch when "Match content frame rate" is turned on in the TV's own display settings. With
+  Show FPS on, the box's **Display** line shows the refresh rate in use.
+
 **Show FPS** (v6.1):
 
 - **Settings → Video → Show FPS**, under Frame generation, turns on a small box in the top-left
@@ -147,6 +175,7 @@ a different key from the official app.
   - frame generation's status for this video: off, starting, working, not needed at this frame
     rate, not used (with the reason, for example HDR video or already 60 fps), or stopped because
     the GPU couldn't keep up.
+  - the display's refresh rate (handy for checking Match frame rate).
   - dropped frames, if any.
 - The frame rates are counted, not taken from the file: video fps is how many frames the decoder
   delivered in the last second, and the screen rate is how many frames frame generation drew.
@@ -217,8 +246,8 @@ server. All 15 tests pass:
 | Route tagging | screen opened from each new entry gets its mode; plain History is untouched |
 | Remove and Clear All on the queue screen | change only the queue |
 
-`test/FrameGenTest.java` checks frame generation's timing and device decisions, and the FPS
-display. All 39 tests pass:
+`test/FrameGenTest.java` checks frame generation's timing and device decisions, match frame rate's
+display mode choice, and the FPS display. All 50 tests pass:
 
 | Test | Result |
 |---|---|
@@ -231,6 +260,8 @@ display. All 39 tests pass:
 | 24 fps on 60 Hz, 30 on 60, 25 on 50, with 120 ms hand-over | next real frame in hand for 100% of refreshes, timing always moving forward |
 | Same with the old 50 ms hand-over | only 28% of refreshes |
 | FPS display text | working: `60 fps (video 24 fps)`; off; skipped video shows the reason and the video's own rate; dropped frames only when there are some |
+| Match frame rate, on a TV with 60/50/24/23.976/59.94/30/25 Hz modes | 23.976 fps → 23.976 Hz, 24 → 24 Hz, 25 → 50 Hz (not 25), 29.97 → 59.94 Hz; 30 and 60 fps stay at 60 Hz |
+| Match frame rate, fewer modes | 23.976 fps uses 24 Hz if there's no 23.976 Hz; left alone on a 50/60 Hz-only TV, at an unknown frame rate, or if a fit would need another resolution |
 | FPS display status | follows the current video only; keeps the skip reason when the player gets its surface back; clears when the player lets go of the surface; off by default |
 
 `test/shader_test.py` runs the shipped shaders on Mesa's software OpenGL ES 2 with test frames
@@ -249,12 +280,12 @@ a check like the one Android runs when it loads the app. All patched code passes
 failures are 5 methods the patches don't touch, which fail the same way in the official APK
 (dex2jar loses some type information when it converts them).
 
-The engine, the menu logic and frame generation's timing were tested on a desktop JVM, the shaders
-on a software GPU, and the patched APK was decompiled and type-checked. It hasn't been run on a
-device. The menu entries, the Queue button, the Frame generation setting and the FPS box haven't
-been seen on screen yet, and frame generation's speed on a real TV GPU is unknown. The device check
-is there to grey out what a TV can't keep up with, and frame generation turns itself off if the GPU
-falls behind.
+The engine, the menu logic, frame generation's timing and match frame rate's mode choice were
+tested on a desktop JVM, the shaders on a software GPU, and the patched APK was decompiled and
+type-checked. It hasn't been run on a device. The menu entries, the Queue button, the Frame
+generation setting, Match frame rate and the FPS box haven't been seen on screen yet, and frame
+generation's speed on a real TV GPU is unknown. The device check is there to grey out what a TV
+can't keep up with, and frame generation turns itself off if the GPU falls behind.
 
 ## Installing
 
@@ -278,7 +309,8 @@ adb logcat -s CHQ-Parallel CHQ-Health CHQ-Providers CHQ-Menu CHQ-FrameGen
 `CHQ-Health` logs each source check, and `CHQ-Providers` logs how long each provider took and
 which ones were cut off. `CHQ-Menu` logs problems adding the menu entries or saving the queue.
 `CHQ-FrameGen` logs the device check timings, whether each video gets in-between frames, and why
-frame generation skipped or stopped. It also logs if the FPS box can't find the screen to draw on.
+frame generation skipped or stopped, and each display switch Match frame rate makes. It also logs if
+the FPS box can't find the screen to draw on.
 
 ## Rebuilding
 

@@ -168,9 +168,10 @@ final class FrameTiming {
     /**
      * The on-screen FPS text. {@code shownFps} is what reaches the screen (in-between frames
      * included), {@code videoFps} what the decoder delivers, {@code state} frame generation's status
-     * for this video (null while nothing is known yet).
+     * for this video (null while nothing is known yet), {@code displayHz} the screen's refresh rate
+     * (left out when 0).
      */
-    static String overlayText(int shownFps, int videoFps, int dropped, int mode, String state) {
+    static String overlayText(int shownFps, int videoFps, int dropped, int mode, String state, float displayHz) {
         boolean working = mode != OFF && "working".equals(state);
         StringBuilder b = new StringBuilder();
         b.append(working ? shownFps : videoFps).append(" fps");
@@ -184,9 +185,66 @@ final class FrameTiming {
             b.append(mode == MOTION ? "motion interpolation" : "frame blending")
                     .append(" \u00b7 ").append(state == null ? "starting" : state);
         }
+        if (displayHz > 1f) {
+            b.append("\nDisplay: ").append(hz(displayHz)).append(" Hz");
+        }
         if (dropped > 0) {
             b.append("\nDropped frames: ").append(dropped);
         }
         return b.toString();
+    }
+
+    /** 60, 50, 23.976, 59.94: whole numbers without decimals, others to 3 places without trailing zeros. */
+    static String hz(float rate) {
+        long whole = Math.round(rate);
+        if (Math.abs(rate - whole) < 0.0005f) {
+            return Long.toString(whole);
+        }
+        String t = String.format(java.util.Locale.ROOT, "%.3f", rate);
+        while (t.endsWith("0")) {
+            t = t.substring(0, t.length() - 1);
+        }
+        return t;
+    }
+
+    /**
+     * Auto frame rate: which display mode suits a video of {@code fps} frames per second. Only modes
+     * with the current mode's resolution are considered. A mode fits when its refresh rate is a
+     * whole multiple of the frame rate, within 0.05% ("exact") or failing that within 0.2% (24 Hz
+     * for 23.976 fps: one repeated frame every 42 s). Among equally good fits the rate closest to
+     * 60 Hz wins (48 over 24, 50 over 100), then the current mode. Returns the mode's index, or -1
+     * to leave the display alone (frame rate unknown or nothing fits).
+     */
+    static int pickDisplayMode(float fps, float[] rates, int[] widths, int[] heights, int current) {
+        if (!(fps > 1f) || current < 0 || current >= rates.length) {
+            return -1;
+        }
+        int best = -1;
+        int bestTier = 3;
+        double bestDistance = 0;
+        for (int i = 0; i < rates.length; i++) {
+            if (widths[i] != widths[current] || heights[i] != heights[current]) {
+                continue;
+            }
+            double k = Math.rint(rates[i] / fps);
+            if (k < 1) {
+                continue;
+            }
+            double err = Math.abs(rates[i] - k * fps) / (k * fps);
+            int tier = err < 0.0005 ? 0 : (err < 0.002 ? 1 : 3);
+            if (tier == 3) {
+                continue;
+            }
+            double distance = Math.abs(rates[i] - 60.0);
+            boolean better = tier < bestTier
+                    || (tier == bestTier && (distance < bestDistance - 0.01
+                    || (Math.abs(distance - bestDistance) <= 0.01 && i == current)));
+            if (better) {
+                best = i;
+                bestTier = tier;
+                bestDistance = distance;
+            }
+        }
+        return best;
     }
 }

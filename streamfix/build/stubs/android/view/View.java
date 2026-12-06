@@ -14,4 +14,5 @@ public class View {
     public void setImportantForAccessibility(int m) { throw new UnsupportedOperationException("stub"); }
     public boolean isAttachedToWindow() { throw new UnsupportedOperationException("stub"); }
     public ViewParent getParent() { throw new UnsupportedOperationException("stub"); }
+    public Display getDisplay() { throw new UnsupportedOperationException("stub"); }
 }

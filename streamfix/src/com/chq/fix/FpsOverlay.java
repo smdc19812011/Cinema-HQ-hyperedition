@@ -138,7 +138,7 @@ final class FpsOverlay {
         lastNs = now;
         lastRendered = rendered;
         lastPresents = presents;
-        view.setText(FrameTiming.overlayText(shownFps, videoFps, dropped, mode, state));
+        view.setText(FrameTiming.overlayText(shownFps, videoFps, dropped, mode, state, FrameGen.currentRefreshRate()));
     }
 
     private static void show(Activity a) {
