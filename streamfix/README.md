@@ -2,7 +2,8 @@
 
 An unofficial build of Cinema HQ v9.1 that fixes the stalls when you rewind, fast-forward, turn on
 captions or change audio language. v5 also adds **Media Queue** and **Continue Watching** to the
-main menu, and v6 adds optional **frame generation** to play 24/25/30 fps video at 50/60 fps. It's for personal use: it isn't from or endorsed by Inside4ndroid, and it's signed with
+main menu, and v6 adds optional **frame generation** to play 24/25/30 fps video at 50/60 fps, with
+an on-screen FPS display. It's for personal use: it isn't from or endorsed by Inside4ndroid, and it's signed with
 a different key from the official app.
 
 **[`CinemaHQ-v9.1-streamfix.apk`](CinemaHQ-v9.1-streamfix.apk)** (v6)
@@ -134,6 +135,23 @@ a different key from the official app.
   after don't agree (things appearing or disappearing), it falls back towards the nearer real
   frame.
 
+**Show FPS** (v6.1):
+
+- **Settings → Video → Show FPS**, under Frame generation, turns on a small box in the top-left
+  corner while a video plays. It's off by default; select the row to switch it on or off.
+- The box updates once a second and shows:
+  - the frame rate reaching the screen. When frame generation is working, it shows both rates,
+    for example `60 fps (video 24 fps)`.
+  - frame generation's status for this video: off, starting, working, not needed at this frame
+    rate, not used (with the reason, for example HDR video or already 60 fps), or stopped because
+    the GPU couldn't keep up.
+  - dropped frames, if any.
+- The frame rates are counted, not taken from the file: video fps is how many frames the decoder
+  delivered in the last second, and the screen rate is how many frames frame generation drew.
+  Paused video shows 0 fps.
+- The box sits 24 dp in from the edges to stay clear of TV overscan, and it never takes the
+  remote's focus.
+
 **Not fixed:**
 
 - An expired debrid link still ends playback.
@@ -197,8 +215,8 @@ server. All 15 tests pass:
 | Route tagging | screen opened from each new entry gets its mode; plain History is untouched |
 | Remove and Clear All on the queue screen | change only the queue |
 
-`test/FrameGenTest.java` checks frame generation's timing and device decisions. All 31 tests
-pass:
+`test/FrameGenTest.java` checks frame generation's timing and device decisions, and the FPS
+display. All 39 tests pass:
 
 | Test | Result |
 |---|---|
@@ -210,6 +228,8 @@ pass:
 | Defaults | off; player's normal 50 ms hand-over when nothing runs |
 | 24 fps on 60 Hz, 30 on 60, 25 on 50, with 120 ms hand-over | next real frame in hand for 100% of refreshes, timing always moving forward |
 | Same with the old 50 ms hand-over | only 28% of refreshes |
+| FPS display text | working: `60 fps (video 24 fps)`; off; skipped video shows the reason and the video's own rate; dropped frames only when there are some |
+| FPS display status | follows the current video only; keeps the skip reason when the player gets its surface back; clears when the player lets go of the surface; off by default |
 
 `test/shader_test.py` runs the shipped shaders on Mesa's software OpenGL ES 2 with test frames
 of known motion (write the shaders out first with `test/DumpShaders.java`). All 13 checks pass:
@@ -229,10 +249,10 @@ failures are 5 methods the patches don't touch, which fail the same way in the o
 
 The engine, the menu logic and frame generation's timing were tested on a desktop JVM, the shaders
 on a software GPU, and the patched APK was decompiled and type-checked. It hasn't been run on a
-device. The menu entries, the Queue button and the Frame generation setting haven't been seen on
-screen yet, and frame generation's speed on a real TV GPU is unknown. The device check is there to
-grey out what a TV can't keep up with, and frame generation turns itself off if the GPU falls
-behind.
+device. The menu entries, the Queue button, the Frame generation setting and the FPS box haven't
+been seen on screen yet, and frame generation's speed on a real TV GPU is unknown. The device check
+is there to grey out what a TV can't keep up with, and frame generation turns itself off if the GPU
+falls behind.
 
 ## Installing
 
@@ -256,7 +276,7 @@ adb logcat -s CHQ-Parallel CHQ-Health CHQ-Providers CHQ-Menu CHQ-FrameGen
 `CHQ-Health` logs each source check, and `CHQ-Providers` logs how long each provider took and
 which ones were cut off. `CHQ-Menu` logs problems adding the menu entries or saving the queue.
 `CHQ-FrameGen` logs the device check timings, whether each video gets in-between frames, and why
-frame generation skipped or stopped.
+frame generation skipped or stopped. It also logs if the FPS box can't find the screen to draw on.
 
 ## Rebuilding
 

@@ -62,11 +62,12 @@ public final class FrameGen {
     /** First line of d6.g0.T(Object): the decoder's output. Returns our surface in place of the real one. */
     public static Object output(Object player, Object out) {
         try {
-            if (!(out instanceof Surface) || PASS_THROUGH.contains(out)) {
+            if (!(out instanceof Surface)) {
                 return out;
             }
             int mode = mode();
-            if (mode == FrameTiming.OFF) {
+            FpsOverlay.track(player, (Surface) out, mode);
+            if (mode == FrameTiming.OFF || PASS_THROUGH.contains(out)) {
                 return out;
             }
             Pipeline p = PIPES.get(out);
@@ -75,6 +76,7 @@ public final class FrameGen {
             }
             p = Pipeline.start(player, (Surface) out, mode);
             if (p == null) {
+                FpsOverlay.report(player, "couldn't start");
                 return out;
             }
             PIPES.put(out, p);
@@ -87,6 +89,9 @@ public final class FrameGen {
 
     /** After d6.g0.T stored its output: pipelines the player no longer draws into are shut down. */
     public static void outputSet(Object player, Object current) {
+        if (current == null) {
+            FpsOverlay.untrack(player);
+        }
         List<Pipeline> stale = new ArrayList<>();
         synchronized (PIPES) {
             for (Map.Entry<Object, Pipeline> e : new ArrayList<>(PIPES.entrySet())) {
@@ -107,7 +112,34 @@ public final class FrameGen {
         return activePipes > 0 ? FrameTiming.FRAMEGEN_EARLY_US : FrameTiming.NORMAL_EARLY_US;
     }
 
+    static Pipeline pipelineFor(Object surface) {
+        Pipeline p = PIPES.get(surface);
+        return p == null || p.released ? null : p;
+    }
+
     // ------------------------------------------------------------------ setting
+
+    private static volatile Boolean showFpsCache;
+
+    static boolean showFps() {
+        Boolean b = showFpsCache;
+        if (b == null) {
+            SharedPreferences p = prefs();
+            b = p != null && p.getBoolean("show_fps", false);
+            showFpsCache = b;
+        }
+        return b;
+    }
+
+    static void setShowFps(boolean on) {
+        showFpsCache = on;
+        SharedPreferences p = prefs();
+        if (p != null) {
+            p.edit().putBoolean("show_fps", on).apply();
+        }
+        bumpComposeVersion();
+        FpsOverlay.wake();
+    }
 
     static int mode() {
         Integer m = modeCache;
@@ -181,6 +213,12 @@ public final class FrameGen {
                 return Unit.INSTANCE;
             };
             ic.s0.p("Frame generation", label(mode()), v0.f.e(), null, click, composer, 0, 0x8);
+            Function0 fpsClick = () -> {
+                setShowFps(!showFps());
+                return Unit.INSTANCE;
+            };
+            ic.s0.p("Show FPS", showFps() ? "On: frame rate and frame generation status, top left while a video plays"
+                    : "Off", v0.f.e(), null, fpsClick, composer, 0, 0x8);
             return Unit.INSTANCE;
         }
     }
@@ -342,6 +380,8 @@ public final class FrameGen {
         final int mode;
         volatile Surface input;
         volatile boolean released;
+        /** Frames drawn to the screen so far (read by the FPS overlay). */
+        volatile long presents;
 
         private final HandlerThread thread;
         private final Handler handler;
@@ -518,8 +558,9 @@ public final class FrameGen {
             }
             boolean was = interpolating;
             interpolating = interval == 0 || FrameTiming.interpolates(interval);
-            if (was != interpolating) {
-                Log.i(TAG, interpolating ? "generating frames" : "source already smooth (" + interval / 1000 + " us/frame)");
+            if (was != interpolating || seq == 1) {
+                Log.i(TAG, interpolating ? "generating frames" : "no in-between frames (" + interval / 1000 + " us/frame)");
+                FpsOverlay.report(player, interpolating ? "working" : "not needed at this frame rate");
             }
             setCounted(interpolating);
         }
@@ -594,6 +635,7 @@ public final class FrameGen {
                     Log.w(TAG, "window gone");
                     return;
                 }
+                presents++;
                 // keep going while frames still arrive; when paused, stop after the last one is shown
                 boolean waiting = b != null || System.nanoTime() - lastFrameArrival < 500_000_000L;
                 if (waiting) {
@@ -608,6 +650,7 @@ public final class FrameGen {
         /** Stops drawing and gives the real surface back to the player. */
         private void passThrough(final String why, boolean tellUser) {
             Log.i(TAG, "playing without frame generation: " + why);
+            FpsOverlay.report(player, (tellUser ? "stopped: " : "not used: ") + why);
             setCounted(false);
             gl.detachWindow(); // the decoder can only connect once the window is free
             PASS_THROUGH.add(real);

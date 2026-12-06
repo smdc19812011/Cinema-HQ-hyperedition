@@ -159,4 +159,34 @@ final class FrameTiming {
         }
         return new Capability(blendWhy == null, blendWhy, motionWhy == null, motionWhy);
     }
+
+    /** Frames per second, rounded, from a frame count over a time span; 0 for no time. */
+    static int rate(long frames, long ns) {
+        return ns <= 0 || frames <= 0 ? 0 : (int) Math.round(frames * 1e9 / ns);
+    }
+
+    /**
+     * The on-screen FPS text. {@code shownFps} is what reaches the screen (in-between frames
+     * included), {@code videoFps} what the decoder delivers, {@code state} frame generation's status
+     * for this video (null while nothing is known yet).
+     */
+    static String overlayText(int shownFps, int videoFps, int dropped, int mode, String state) {
+        boolean working = mode != OFF && "working".equals(state);
+        StringBuilder b = new StringBuilder();
+        b.append(working ? shownFps : videoFps).append(" fps");
+        if (working) {
+            b.append(" (video ").append(videoFps).append(" fps)");
+        }
+        b.append("\nFrame generation: ");
+        if (mode == OFF) {
+            b.append("off");
+        } else {
+            b.append(mode == MOTION ? "motion interpolation" : "frame blending")
+                    .append(" \u00b7 ").append(state == null ? "starting" : state);
+        }
+        if (dropped > 0) {
+            b.append("\nDropped frames: ").append(dropped);
+        }
+        return b.toString();
+    }
 }

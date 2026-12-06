@@ -64,6 +64,19 @@ public class FrameGenTest {
         return new double[]{(double) both / total, worst, forward ? 1 : 0};
     }
 
+    /** A Surface object without running its constructor, which needs Android's native code. */
+    static android.view.Surface blankSurface() {
+        try {
+            java.lang.reflect.Field f = Class.forName("sun.misc.Unsafe").getDeclaredField("theUnsafe");
+            f.setAccessible(true);
+            Object unsafe = f.get(null);
+            return (android.view.Surface) unsafe.getClass().getMethod("allocateInstance", Class.class)
+                    .invoke(unsafe, android.view.Surface.class);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     public static void main(String[] args) {
         // ---- picking frames
         long[] ts = {100, 200, 300};
@@ -138,6 +151,42 @@ public class FrameGenTest {
         double[] old = simulate(23.976, 60, FrameTiming.NORMAL_EARLY_US / 1000, 4);
         check("L3 with the old 50 ms limit it would often be missing", old[0] < 0.5,
                 String.format("only %.1f%% of refreshes", old[0] * 100));
+
+
+        // ---- FPS overlay
+        check("O1 frame rate from counts", FrameTiming.rate(24, 1_000_000_000L) == 24
+                && FrameTiming.rate(61, 1_016_700_000L) == 60 && FrameTiming.rate(0, 1_000_000_000L) == 0
+                && FrameTiming.rate(10, 0) == 0, "");
+        String working = FrameTiming.overlayText(60, 24, 0, FrameTiming.MOTION, "working");
+        check("O2 working: screen and video rates", working.equals(
+                "60 fps (video 24 fps)\nFrame generation: motion interpolation \u00b7 working"), working);
+        String off = FrameTiming.overlayText(0, 24, 0, FrameTiming.OFF, null);
+        check("O3 setting off", off.equals("24 fps\nFrame generation: off"), off);
+        String hdr = FrameTiming.overlayText(0, 24, 0, FrameTiming.BLEND, "not used: HDR video");
+        check("O4 skipped video shows why, and the video's own rate",
+                hdr.equals("24 fps\nFrame generation: frame blending \u00b7 not used: HDR video"), hdr);
+        String stopped = FrameTiming.overlayText(0, 30, 7, FrameTiming.MOTION, "stopped: the GPU couldn't keep up");
+        check("O5 dropped frames listed only when there are some", stopped.endsWith("\nDropped frames: 7")
+                && !working.contains("Dropped"), stopped);
+        check("O6 status before anything is known", FrameTiming.overlayText(0, 0, 0, FrameTiming.BLEND, null)
+                .endsWith("frame blending \u00b7 starting"), "");
+        Object player = new Object();
+        android.view.Surface surface = blankSurface();
+        FpsOverlay.track(player, surface, FrameTiming.MOTION);
+        boolean starting = "starting".equals(FpsOverlay.state);
+        FpsOverlay.report(player, "working");
+        FpsOverlay.report(new Object(), "not used: HDR video"); // another player
+        boolean kept = "working".equals(FpsOverlay.state);
+        FpsOverlay.report(player, "not used: HDR video");
+        FpsOverlay.track(player, surface, FrameTiming.MOTION); // surface handed back after skipping
+        boolean reason = "not used: HDR video".equals(FpsOverlay.state);
+        FpsOverlay.untrack(new Object());
+        boolean stillShown = FpsOverlay.player == player;
+        FpsOverlay.untrack(player);
+        check("O7 overlay status follows this video only", starting && kept && reason && stillShown
+                && FpsOverlay.player == null && FpsOverlay.surface == null,
+                starting + " " + kept + " " + reason + " " + stillShown);
+        check("O8 Show FPS off by default", !FrameGen.showFps(), "");
 
         System.out.println(failures == 0 ? "ALL PASS" : failures + " FAILED");
         System.exit(failures == 0 ? 0 : 1);
