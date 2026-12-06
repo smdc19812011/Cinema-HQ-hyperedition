@@ -353,6 +353,42 @@ def queue_heart(s):
     return _queue_after(s, FAV_HEART, "queueAfterHeart")
 
 
+FG = "Lcom/chq/fix/FrameGen;"
+
+
+def framegen_output(s):
+    """ExoPlayerImpl's single video-output setter (d6.g0.T): frame generation may swap in its own
+    surface first, and shuts down pipelines the player stopped using afterwards."""
+    head = ".method public final T(Ljava/lang/Object;)V\n    .locals 10\n"
+    assert s.count(head) == 1
+    i = s.index(head) + len(head)
+    s = (s[:i] + "\n    invoke-static {p0, p1}, " + FG + "->output(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;\n\n"
+         "    move-result-object p1\n" + s[i:])
+    store = "    iput-object p1, p0, Ld6/g0;->U:Ljava/lang/Object;\n"
+    assert s.count(store) == 1
+    j = s.index(store) + len(store)
+    return s[:j] + "\n    invoke-static {p0, p1}, " + FG + "->outputSet(Ljava/lang/Object;Ljava/lang/Object;)V\n" + s[j:]
+
+
+def framegen_early_release(s):
+    """VideoFrameReleaseControl (v6.v): frames may be released up to FrameGen.earlyUs() ahead
+    (50 ms as before, 120 ms while generating frames)."""
+    old = "    const-wide/32 v3, 0xc350\n"
+    assert s.count(old) == 1
+    return s.replace(old, "    invoke-static {}, " + FG + "->earlyUs()J\n\n    move-result-wide v3\n")
+
+
+def framegen_settings(s):
+    """Settings screen (ic.d0): a Video section with the Frame generation row, after Player."""
+    i = s.index("    const v1, 0x7f120339\n")
+    call = "    invoke-static/range {v1 .. v6}, Lic/s0;->s(Ljava/lang/String;ZLj1/o;Lb1/u;II)V\n"
+    j = s.index(call, i)
+    assert j - i < 1200
+    j += len(call)
+    return (s[:j] + "\n    invoke-static/range {v1 .. v6}, " + FG
+            + "->settingsSection(Ljava/lang/String;ZLj1/o;Lb1/u;II)V\n" + s[j:])
+
+
 def main():
     root = sys.argv[1]
     for rel in ("ec/k1.smali", "ec/e1.smali", "ec/a1.smali"):
@@ -382,6 +418,9 @@ def main():
     for rel in ("bc/d.smali", "ac/j.smali", "ac/a0.smali"):
         edit(root, rel, queue_button)
     edit(root, "bc/c.smali", queue_heart)
+    edit(root, "d6/g0.smali", framegen_output)
+    edit(root, "v6/v.smali", framegen_early_release)
+    edit(root, "ic/d0.smali", framegen_settings)
 
 
 if __name__ == "__main__":

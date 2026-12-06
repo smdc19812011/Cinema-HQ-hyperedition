@@ -2,10 +2,10 @@
 
 An unofficial build of Cinema HQ v9.1 that fixes the stalls when you rewind, fast-forward, turn on
 captions or change audio language. v5 also adds **Media Queue** and **Continue Watching** to the
-main menu. It's for personal use: it isn't from or endorsed by Inside4ndroid, and it's signed with
+main menu, and v6 adds optional **frame generation** to play 24/25/30 fps video at 50/60 fps. It's for personal use: it isn't from or endorsed by Inside4ndroid, and it's signed with
 a different key from the official app.
 
-**[`CinemaHQ-v9.1-streamfix.apk`](CinemaHQ-v9.1-streamfix.apk)** (v5)
+**[`CinemaHQ-v9.1-streamfix.apk`](CinemaHQ-v9.1-streamfix.apk)** (v6)
 
 ## Why playback stalled
 
@@ -104,6 +104,36 @@ a different key from the official app.
 - On the second movie page layout, where Favourite is a round heart, the Queue button keeps its
   own size, so that row may look slightly different.
 
+**Frame generation** (v6):
+
+- **Settings → Video → Frame generation** offers three choices:
+  - **Off (use the TV's own motion smoothing)**, the default. Most TVs have their own smoothing
+    (MEMC: Motion Plus, TruMotion, Motionflow and so on) in the TV's picture settings. An app can't
+    see or control that setting, so this choice is always available.
+  - **Frame blending** mixes the two nearest frames. It's cheap and smoother than plain 24 fps,
+    but moving edges get a slight ghost.
+  - **Motion interpolation (experimental)** works out how each part of the picture moved between
+    two frames and draws the in-between frames along that path. It's the smoothest option, but
+    fast or complex motion can smear, as with any frame interpolation.
+- Opening the setting first checks what the device can do: it times each step on the GPU at 1080p
+  and reads the highest refresh rate the screen supports. Choices the device can't run are greyed
+  out, with the reason underneath (for example, the GPU is too slow or the screen can't run at
+  50/60 Hz). The result is saved, so the check runs again only after a system update.
+- A change applies to the next video you play.
+- Frame generation skips, and plays normally:
+  - 4K and anything else larger than 1080p
+  - HDR (HDR10, HLG) and DRM-protected video
+  - video that's already 50 fps or faster
+- If the GPU misses too many screen refreshes while playing (more than 15% of them), frame
+  generation turns itself off for that video and shows a message. Playback carries on normally.
+- While it's on, the player hands frames over up to 120 ms ahead of time instead of 50 ms, so the
+  next real frame is always available to draw from. Sound stays in sync.
+- Motion interpolation finds movement in three steps: a rough search on a 1/16-size picture,
+  two passes at 1/4 size where each block can borrow its neighbours' results, and a final
+  per-pixel pass at full size. A filter then removes stray vectors. Where the frames before and
+  after don't agree (things appearing or disappearing), it falls back towards the nearer real
+  frame.
+
 **Not fixed:**
 
 - An expired debrid link still ends playback.
@@ -167,14 +197,42 @@ server. All 15 tests pass:
 | Route tagging | screen opened from each new entry gets its mode; plain History is untouched |
 | Remove and Clear All on the queue screen | change only the queue |
 
+`test/FrameGenTest.java` checks frame generation's timing and device decisions. All 31 tests
+pass:
+
+| Test | Result |
+|---|---|
+| Picking the two real frames around each screen refresh | right frames and position, including before the first and after the last |
+| Measuring the frame rate | 24/25/30 fps get in-between frames, 50/60 fps don't; one late frame doesn't change the result |
+| Which videos skip it | HDR10, HLG, 4K, 60 fps and protected video skip; 1080p SDR 24 fps, portrait 1080×1920 and unknown formats go through |
+| GPU falling behind | turns off at 1 in 5 refreshes missed; not judged on the first second |
+| Device check → greyed-out choices | fast GPU: both; mid-range: blending only; slow GPU or 30 Hz screen: neither; no high-precision shaders or rejected shaders: blending only |
+| Defaults | off; player's normal 50 ms hand-over when nothing runs |
+| 24 fps on 60 Hz, 30 on 60, 25 on 50, with 120 ms hand-over | next real frame in hand for 100% of refreshes, timing always moving forward |
+| Same with the old 50 ms hand-over | only 28% of refreshes |
+
+`test/shader_test.py` runs the shipped shaders on Mesa's software OpenGL ES 2 with test frames
+of known motion (write the shaders out first with `test/DumpShaders.java`). All 13 checks pass:
+
+| Test | Result |
+|---|---|
+| Whole picture moving (12, −6), (−30, 20), (3.5, 1.25) and (0, 0) px | motion found within 1.5 px for 100% of blocks |
+| In-between frame at the halfway point against the true one | 58.9, 58.9, 49.3 dB (frame blending: 12.9, 11.0, 28.6 dB) |
+| In-between frame at 30% of the way | 56.8, 58.9, 50.6 dB |
+| Still picture | identical to frame blending (no invented motion) |
+| Object moving over a still background | 27.0 dB vs 21.5 dB for frame blending |
+
 `test/Verify.java` type-checks every patched method in the built APK (converted with dex2jar),
 a check like the one Android runs when it loads the app. All patched code passes. The only
 failures are 5 methods the patches don't touch, which fail the same way in the official APK
 (dex2jar loses some type information when it converts them).
 
-The engine and the menu logic were tested on a desktop JVM, and the patched APK was decompiled and
-type-checked. It hasn't been run on a device, so the new menu entries and the Queue button haven't
-been seen on screen yet.
+The engine, the menu logic and frame generation's timing were tested on a desktop JVM, the shaders
+on a software GPU, and the patched APK was decompiled and type-checked. It hasn't been run on a
+device. The menu entries, the Queue button and the Frame generation setting haven't been seen on
+screen yet, and frame generation's speed on a real TV GPU is unknown. The device check is there to
+grey out what a TV can't keep up with, and frame generation turns itself off if the GPU falls
+behind.
 
 ## Installing
 
@@ -191,12 +249,14 @@ Push notifications may stop working because Firebase checks the app signature.
 To watch the engine while playing something:
 
 ```bash
-adb logcat -s CHQ-Parallel CHQ-Health CHQ-Providers CHQ-Menu
+adb logcat -s CHQ-Parallel CHQ-Health CHQ-Providers CHQ-Menu CHQ-FrameGen
 ```
 
 `CHQ-Parallel` logs the buffer window size, host connection limits, stalls and retries.
 `CHQ-Health` logs each source check, and `CHQ-Providers` logs how long each provider took and
 which ones were cut off. `CHQ-Menu` logs problems adding the menu entries or saving the queue.
+`CHQ-FrameGen` logs the device check timings, whether each video gets in-between frames, and why
+frame generation skipped or stopped.
 
 ## Rebuilding
 

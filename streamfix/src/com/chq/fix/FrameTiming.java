@@ -1,0 +1,162 @@
+package com.chq.fix;
+
+import java.util.Arrays;
+
+/** Frame generation decisions that don't touch the GPU, kept separate so they can be tested on a desktop JVM. */
+final class FrameTiming {
+    static final int OFF = 0;
+    static final int BLEND = 1;
+    static final int MOTION = 2;
+
+    /** Media3's normal limit for releasing a frame ahead of its display time. */
+    static final long NORMAL_EARLY_US = 50_000;
+    /** While generating frames: the next real frame must be in hand before the in-between frames before it. */
+    static final long FRAMEGEN_EARLY_US = 120_000;
+
+    /** Sources between these frame intervals get in-between frames (about 14 to 49 fps). */
+    static final long MIN_INTERVAL_NS = 20_400_000L;
+    static final long MAX_INTERVAL_NS = 72_000_000L;
+
+    static final int MAX_WIDTH = 1920;
+    static final int MAX_HEIGHT = 1088;
+
+    /** The device's GPU may use this share of each second; the rest is left for decoding and the UI. */
+    static final double GPU_BUDGET_MS_PER_S = 650;
+
+    private FrameTiming() {
+    }
+
+    /**
+     * Picks the two real frames around {@code target} (all times in the same nanosecond clock).
+     * {@code ts[0..n)} must be ascending. Writes A and B's indexes into {@code idx} (B is -1 when the
+     * next frame hasn't arrived) and returns how far {@code target} is from A towards B, 0 to 1.
+     * A is -1 only when there are no frames.
+     */
+    static float pick(long[] ts, int n, long target, int[] idx) {
+        idx[0] = -1;
+        idx[1] = -1;
+        if (n <= 0) {
+            return 0f;
+        }
+        int a = -1;
+        for (int i = 0; i < n; i++) {
+            if (ts[i] <= target) {
+                a = i;
+            } else {
+                break;
+            }
+        }
+        if (a < 0) {
+            idx[0] = 0; // everything is still in the future: keep showing the earliest frame
+            return 0f;
+        }
+        idx[0] = a;
+        if (a + 1 >= n) {
+            return 0f;
+        }
+        idx[1] = a + 1;
+        long span = ts[a + 1] - ts[a];
+        if (span <= 0) {
+            return 0f;
+        }
+        float t = (float) (target - ts[a]) / span;
+        return t < 0f ? 0f : (t > 1f ? 1f : t);
+    }
+
+    /** Median gap between consecutive frames, or 0 with fewer than 3 frames. */
+    static long typicalInterval(long[] ts, int n) {
+        if (n < 3) {
+            return 0;
+        }
+        long[] d = new long[n - 1];
+        for (int i = 1; i < n; i++) {
+            d[i - 1] = ts[i] - ts[i - 1];
+        }
+        Arrays.sort(d);
+        return d[d.length / 2];
+    }
+
+    /** Whether a source with this frame interval gets in-between frames (already-smooth sources don't). */
+    static boolean interpolates(long intervalNs) {
+        return intervalNs >= MIN_INTERVAL_NS && intervalNs <= MAX_INTERVAL_NS;
+    }
+
+    /**
+     * Why a video should go straight to the screen instead of through frame generation, or null.
+     * Unknown values are -1 (size, transfer) or <= 0 (frame rate).
+     */
+    static String passThroughReason(int width, int height, float fps, int colorTransfer, boolean drm) {
+        if (colorTransfer == 6 || colorTransfer == 7) {
+            return "HDR video";
+        }
+        if (drm) {
+            return "protected video";
+        }
+        if (width > 0 && height > 0 && (Math.max(width, height) > MAX_WIDTH || Math.min(width, height) > MAX_HEIGHT)) {
+            return "larger than 1080p (" + width + "x" + height + ")";
+        }
+        if (fps >= 49f) {
+            return "already " + Math.round(fps) + " fps";
+        }
+        return null;
+    }
+
+    /** Too many missed screen refreshes over the last {@code total} while playing: the GPU can't keep up. */
+    static boolean tooSlow(int missed, int total) {
+        return total >= 120 && missed * 100 > total * 15;
+    }
+
+    /** Result of checking what this device can run, for the settings choices. */
+    static final class Capability {
+        final boolean blend;
+        final boolean motion;
+        final String blendWhy;
+        final String motionWhy;
+
+        Capability(boolean blend, String blendWhy, boolean motion, String motionWhy) {
+            this.blend = blend;
+            this.blendWhy = blendWhy;
+            this.motion = motion;
+            this.motionWhy = motionWhy;
+        }
+    }
+
+    /**
+     * Decides which modes the device can run. Times are GPU milliseconds measured at 1080p:
+     * {@code copyMs} to take in one decoded frame, {@code blendMs} / {@code interpMs} to draw one
+     * output frame, {@code motionMs} to estimate motion for one pair of frames. A negative time
+     * means that step failed (shader didn't compile, for example).
+     */
+    static Capability evaluate(float maxDisplayHz, boolean gles2, boolean highp, double copyMs, double blendMs,
+                               double motionMs, double interpMs) {
+        String common = null;
+        if (maxDisplayHz < 49f) {
+            common = "the screen can't run at 50/60 Hz";
+        } else if (!gles2) {
+            common = "no OpenGL ES 2 support";
+        }
+        if (common != null) {
+            return new Capability(false, common, false, common);
+        }
+        String blendWhy = null;
+        if (copyMs < 0 || blendMs < 0) {
+            blendWhy = "the graphics driver rejected it";
+        } else {
+            double perSecond = 30 * copyMs + 60 * blendMs;
+            if (perSecond > GPU_BUDGET_MS_PER_S) {
+                blendWhy = "the GPU is too slow (" + Math.round(perSecond / 10) + "% busy at 1080p)";
+            }
+        }
+        String motionWhy;
+        if (!highp) {
+            motionWhy = "the GPU lacks high-precision shaders";
+        } else if (copyMs < 0 || motionMs < 0 || interpMs < 0) {
+            motionWhy = "the graphics driver rejected it";
+        } else {
+            double perSecond = 30 * (copyMs + motionMs) + 60 * interpMs;
+            motionWhy = perSecond > GPU_BUDGET_MS_PER_S
+                    ? "the GPU is too slow (" + Math.round(perSecond / 10) + "% busy at 1080p)" : null;
+        }
+        return new Capability(blendWhy == null, blendWhy, motionWhy == null, motionWhy);
+    }
+}

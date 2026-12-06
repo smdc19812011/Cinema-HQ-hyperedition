@@ -5,4 +5,8 @@ public final class Looper {
     public static Looper getMainLooper() {
         throw new UnsupportedOperationException("stub");
     }
+
+    public static Looper myLooper() {
+        throw new UnsupportedOperationException("stub");
+    }
 }
