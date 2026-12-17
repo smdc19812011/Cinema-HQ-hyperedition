@@ -2,7 +2,7 @@
 import os, re, subprocess, secrets, time, glob
 
 # ---- EDIT THESE ----
-REPO_ID = "PUT_EXACT_HF_REPO_ID_HERE"      # e.g. "<user>/<model>-abliterated-GGUF"
+REPO_ID = "SC117/Qwen4-35B-A3B-abliterated-UD-GGUF"      
 FILE_GLOB = "*UD-Q4_K_XL*.gguf"            # quant to download (UD = Unsloth Dynamic)
 CTX = 16384
 N_CPU_MOE = 0   # T4 (16GB): try 20-30 to keep expert layers in system RAM; L4/A100: 0
