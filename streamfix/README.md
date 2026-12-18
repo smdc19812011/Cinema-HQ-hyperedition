@@ -3,10 +3,11 @@
 An unofficial build of Cinema HQ v9.1 that fixes the stalls when you rewind, fast-forward, turn on
 captions or change audio language. v5 also adds **Media Queue** and **Continue Watching** to the
 main menu, and v6 adds optional **frame generation** to play 24/25/30 fps video at 50/60 fps,
-**match frame rate** to switch the TV to each video's frame rate, and an on-screen FPS display. It's for personal use: it isn't from or endorsed by Inside4ndroid, and it's signed with
+**match frame rate** to switch the TV to each video's frame rate, and an on-screen FPS display.
+v6.5 adds **frame blending at 90 fps** and points the app's update check at this repository. It's for personal use: it isn't from or endorsed by Inside4ndroid, and it's signed with
 a different key from the official app.
 
-**[`CinemaHQ-v9.1-streamfix.apk`](CinemaHQ-v9.1-streamfix.apk)** (v6)
+**[`CinemaHQ-v9.1-streamfix.apk`](CinemaHQ-v9.1-streamfix.apk)** (v6.5, update version 902)
 
 ## Why playback stalled
 
@@ -150,6 +151,44 @@ a different key from the official app.
   after don't agree (things appearing or disappearing), it falls back towards the nearer real
   frame.
 
+**Frame blending at 90 fps** (v6.5):
+
+- A fourth choice under **Settings → Video → Frame generation**. While it's working on a video, the
+  app asks the TV for its 90 Hz mode and blends frames up to 90 per second. When the video ends,
+  or frame blending stops for it, the TV goes back to its previous refresh rate.
+- 50/60 fps video is blended too: 60 fps on a 90 Hz screen otherwise shows frames for uneven
+  lengths of time. Video above 60 fps, 4K, HDR and protected video play normally, as with the
+  other modes.
+- The device check dims it, with the reason, when the TV has no 90 Hz mode at its current
+  resolution or the GPU can't blend 90 frames a second (for a 30 fps video). Most TVs only offer
+  50/60 Hz, or 60/120 Hz, so expect it to be dimmed on many of them. **Try anyway** still works.
+  Without a 90 Hz mode it blends at the screen's normal rate, the same as plain frame blending.
+- It never changes the resolution. It doesn't need Match frame rate, and takes priority over it
+  while it's working. If it isn't used for a video (4K, HDR, faster than 60 fps), Match frame
+  rate works as usual when it's on.
+- The FPS box shows `frame blending (90 fps)`, and its Display line shows `90 Hz` once the TV has
+  switched.
+- Updating re-runs the device check once, so it can look for a 90 Hz mode.
+
+**Updates from this repository** (v6.5):
+
+- The app's built-in update check now reads [`version.json`](version.json) from this repository's
+  `main` branch, instead of cinemahq.app. When it offers an update, the download is the
+  `CinemaHQ-v9.1-streamfix.apk` in this folder on `main`, instead of the official APK (which
+  wouldn't install over this build anyway, since it's signed with a different key).
+- `version.json` holds `Version`, a whole number in the app's scheme (major × 100 + minor, so 902
+  shows as v9.2), and `Changelog`, the text shown in the update prompt. The app offers the update
+  when `Version` is higher than its own.
+- This build is 902. Builds before v6.5 still check cinemahq.app; install this one by hand once.
+- To publish an update:
+  1. Raise `INSTALLED` in `src/com/chq/fix/Update.java` (to 903, say) and rebuild.
+  2. Set `Version` in `version.json` to the same number and write the changelog.
+  3. Commit the new APK and `version.json` together and push to `main`.
+
+  A test checks that the two numbers match, so a build can't keep offering itself as an update.
+  GitHub caches raw files for up to 5 minutes, so the prompt and the new APK can take that long to
+  appear.
+
 **Match frame rate** (v6.3):
 
 - **Settings → Video → Match frame rate** (off by default) switches the TV's refresh rate to suit
@@ -260,7 +299,7 @@ server. All 15 tests pass:
 | Remove and Clear All on the queue screen | change only the queue |
 
 `test/FrameGenTest.java` checks frame generation's timing and device decisions, match frame rate's
-display mode choice, and the FPS display. All 53 tests pass:
+display mode choice, 90 fps blending, the FPS display and the update addresses. All 69 tests pass:
 
 | Test | Result |
 |---|---|
@@ -276,6 +315,10 @@ display mode choice, and the FPS display. All 53 tests pass:
 | FPS display text | working: `60 fps (video 24 fps)`; off; skipped video shows the reason and the video's own rate; dropped frames only when there are some |
 | Match frame rate, on a TV with 60/50/24/23.976/59.94/30/25 Hz modes | 23.976 fps → 23.976 Hz, 24 → 24 Hz, 25 → 50 Hz (not 25), 29.97 → 59.94 Hz; 30 and 60 fps stay at 60 Hz |
 | Match frame rate, fewer modes | 23.976 fps uses 24 Hz if there's no 23.976 Hz; left alone on a 50/60 Hz-only TV, at an unknown frame rate, or if a fit would need another resolution |
+| Frame blending at 90 fps | at 90 Hz, 24/30/50/60 fps get in-between frames, 90/120 fps don't; other modes unchanged; 60 fps video goes through, 90 fps, HDR and 4K don't |
+| 90 Hz display mode | 90 Hz at the current resolution (exact 90 Hz preferred over 89.91); none on a 60/120 Hz TV |
+| Device check for 90 fps blending | offered on a fast GPU with a 90 Hz mode; dimmed with "no 90 Hz mode" without one; dimmed as too slow when 60 blended frames a second fit but 90 don't |
+| Update check | version.json and the APK come from this repository; version.json's Version equals this build's (902), above the official 901 |
 | FPS display status | follows the current video only; keeps the skip reason when the player gets its surface back; clears when the player lets go of the surface; off by default |
 
 `test/shader_test.py` runs the shipped shaders on Mesa's software OpenGL ES 2 with test frames
@@ -297,10 +340,10 @@ a check like the one Android runs when it loads the app. All patched code passes
 failures are 5 methods the patches don't touch, which fail the same way in the official APK
 (dex2jar loses some type information when it converts them).
 
-The engine, the menu logic, frame generation's timing and match frame rate's mode choice were
-tested on a desktop JVM, the shaders on a software GPU, and the patched APK was decompiled and
+The engine, the menu logic, frame generation's timing, match frame rate's and 90 fps blending's
+mode choice, and the update addresses were tested on a desktop JVM, the shaders on a software GPU, and the patched APK was decompiled and
 type-checked. It hasn't been run on a device. The menu entries, the Queue button, the Frame
-generation setting, Match frame rate and the FPS box haven't been seen on screen yet, and frame
+generation setting, Match frame rate, the 90 Hz switch, the update prompt from this repository and the FPS box haven't been seen on screen yet, and frame
 generation's speed on a real TV GPU is unknown. The device check is there to grey out what a TV
 can't keep up with, and frame generation turns itself off if the GPU falls behind.
 
@@ -326,7 +369,7 @@ adb logcat -s CHQ-Parallel CHQ-Health CHQ-Providers CHQ-Menu CHQ-FrameGen
 `CHQ-Health` logs each source check, and `CHQ-Providers` logs how long each provider took and
 which ones were cut off. `CHQ-Menu` logs problems adding the menu entries or saving the queue.
 `CHQ-FrameGen` logs the device check timings, whether each video gets in-between frames, and why
-frame generation skipped or stopped, and each display switch Match frame rate makes. It also logs if
+frame generation skipped or stopped, and each display switch Match frame rate or 90 fps blending makes. It also logs if
 the FPS box can't find the screen to draw on.
 
 ## Rebuilding

@@ -67,7 +67,7 @@ public final class FrameGen {
             }
             int mode = mode();
             FpsOverlay.track(player, (Surface) out, mode);
-            if (matchFrameRate()) {
+            if (matchFrameRate() || mode == FrameTiming.BLEND90) {
                 FrameRateMatch.wake();
             }
             if (mode == FrameTiming.OFF || PASS_THROUGH.contains(out)) {
@@ -202,6 +202,7 @@ public final class FrameGen {
         switch (mode) {
             case FrameTiming.BLEND: return "Frame blending";
             case FrameTiming.MOTION: return "Motion interpolation (experimental)";
+            case FrameTiming.BLEND90: return "Frame blending at 90 fps";
             default: return "Off (use the TV's own motion smoothing)";
         }
     }
@@ -298,9 +299,9 @@ public final class FrameGen {
      * already falls back to normal playback if it can't start or the GPU falls behind.
      */
     private static void showChooser(final Context ctx, FrameTiming.Capability c) {
-        final int[] modes = {FrameTiming.OFF, FrameTiming.BLEND, FrameTiming.MOTION};
-        final boolean[] recommended = {true, c.blend, c.motion};
-        final String[] why = {null, c.blendWhy, c.motionWhy};
+        final int[] modes = {FrameTiming.OFF, FrameTiming.BLEND, FrameTiming.MOTION, FrameTiming.BLEND90};
+        final boolean[] recommended = {true, c.blend, c.motion, c.blend90};
+        final String[] why = {null, c.blendWhy, c.motionWhy, c.blend90Why};
         final String[] text = {
                 label(FrameTiming.OFF) + "\nNo processing. Turn on Motion Plus / TruMotion / Motionflow / MEMC on the TV.",
                 label(FrameTiming.BLEND) + "\n" + (c.blend ? "Mixes neighbouring frames. Smoother, with some ghosting."
@@ -308,7 +309,10 @@ public final class FrameGen {
                 label(FrameTiming.MOTION) + "\n" + (c.motion ? (c.motionLight
                         ? "Follows movement between frames, in a lighter version that suits this TV."
                         : "Follows movement between frames. Smoothest; may smear fast motion.")
-                        : "Not recommended: " + c.motionWhy + ". Select to try anyway.")};
+                        : "Not recommended: " + c.motionWhy + ". Select to try anyway."),
+                label(FrameTiming.BLEND90) + "\n" + (c.blend90
+                        ? "Switches the TV to 90 Hz and blends frames, 50/60 fps video included."
+                        : "Not recommended: " + c.blend90Why + ". Select to try anyway.")};
         ArrayAdapter<String> adapter = new ArrayAdapter<String>(ctx, android.R.layout.simple_list_item_single_choice,
                 text) {
             @Override
@@ -323,7 +327,7 @@ public final class FrameGen {
         };
         new AlertDialog.Builder(ctx)
                 .setTitle("Frame generation")
-                .setSingleChoiceItems(adapter, mode(), (dialog, which) -> {
+                .setSingleChoiceItems(adapter, indexOf(modes, mode()), (dialog, which) -> {
                     dialog.dismiss();
                     if (recommended[which]) {
                         choose(ctx, modes[which]);
@@ -333,6 +337,15 @@ public final class FrameGen {
                 })
                 .setNegativeButton(android.R.string.cancel, null)
                 .show();
+    }
+
+    private static int indexOf(int[] modes, int mode) {
+        for (int i = 0; i < modes.length; i++) {
+            if (modes[i] == mode) {
+                return i;
+            }
+        }
+        return 0;
     }
 
     private static void confirmTryAnyway(final Context ctx, final int mode, String why) {
@@ -349,13 +362,15 @@ public final class FrameGen {
     private static void choose(Context ctx, int mode) {
         setMode(mode);
         if (mode != FrameTiming.OFF) {
-            Toast.makeText(ctx, "Applies to the next video you play. 4K, HDR and 50/60 fps video plays unchanged.",
+            Toast.makeText(ctx, mode == FrameTiming.BLEND90
+                    ? "Applies to the next video you play. 4K and HDR video plays unchanged."
+                    : "Applies to the next video you play. 4K, HDR and 50/60 fps video plays unchanged.",
                     Toast.LENGTH_LONG).show();
         }
     }
 
     private static String deviceKey() {
-        return Build.FINGERPRINT + "/" + Build.VERSION.SDK_INT + "/v2"; // v2: light motion timings
+        return Build.FINGERPRINT + "/" + Build.VERSION.SDK_INT + "/v3"; // v3: 90 Hz check
     }
 
     private static FrameTiming.Capability cachedCapability() {
@@ -364,7 +379,8 @@ public final class FrameGen {
             return null;
         }
         return new FrameTiming.Capability(p.getBoolean("blend", false), p.getString("blendWhy", null),
-                p.getBoolean("motion", false), p.getString("motionWhy", null), p.getBoolean("motionLight", false));
+                p.getBoolean("motion", false), p.getString("motionWhy", null), p.getBoolean("motionLight", false),
+                p.getBoolean("blend90", false), p.getString("blend90Why", null));
     }
 
     static FrameTiming.Capability checkDevice(Context ctx) {
@@ -372,16 +388,19 @@ public final class FrameGen {
         boolean[] highp = {false};
         double[] ms = FrameGenGl.benchmark(highp);
         boolean gles2 = ms[0] >= 0 || ms[1] >= 0;
-        FrameTiming.Capability c = FrameTiming.evaluate(hz, gles2, highp[0], ms[0], ms[1], ms[2], ms[3], ms[4], ms[5]);
+        boolean has90 = has90Hz(ctx);
+        FrameTiming.Capability c = FrameTiming.evaluate(hz, has90, gles2, highp[0], ms[0], ms[1], ms[2], ms[3], ms[4],
+                ms[5]);
         Log.i(TAG, "device check: " + hz + " Hz, highp=" + highp[0] + ", copy " + ms[0] + " ms, blend " + ms[1]
                 + " ms, motion " + ms[2] + " ms, interpolate " + ms[3] + " ms, light motion " + ms[4]
                 + " ms, light interpolate " + ms[5] + " ms -> blend " + c.blend + ", motion " + c.motion
-                + (c.motionLight ? " (light)" : ""));
+                + (c.motionLight ? " (light)" : "") + ", 90 Hz mode " + has90 + " -> 90 fps blending " + c.blend90);
         SharedPreferences p = prefs();
         if (p != null) {
             p.edit().putString("checked", deviceKey()).putBoolean("blend", c.blend).putString("blendWhy", c.blendWhy)
                     .putBoolean("motion", c.motion).putString("motionWhy", c.motionWhy)
-                    .putBoolean("motionLight", c.motionLight).apply();
+                    .putBoolean("motionLight", c.motionLight).putBoolean("blend90", c.blend90)
+                    .putString("blend90Why", c.blend90Why).apply();
         }
         return c;
     }
@@ -400,6 +419,34 @@ public final class FrameGen {
             return best;
         } catch (Throwable t) {
             return 0f;
+        }
+    }
+
+    /** Whether the screen offers a 90 Hz mode at its current resolution. */
+    static boolean has90Hz(Context ctx) {
+        try {
+            if (Build.VERSION.SDK_INT < 23) {
+                return false;
+            }
+            DisplayManager dm = (DisplayManager) ctx.getSystemService(Context.DISPLAY_SERVICE);
+            Display d = dm.getDisplay(Display.DEFAULT_DISPLAY);
+            Display.Mode current = d.getMode();
+            Display.Mode[] modes = d.getSupportedModes();
+            float[] rates = new float[modes.length];
+            int[] widths = new int[modes.length];
+            int[] heights = new int[modes.length];
+            int currentIndex = -1;
+            for (int i = 0; i < modes.length; i++) {
+                rates[i] = modes[i].getRefreshRate();
+                widths[i] = modes[i].getPhysicalWidth();
+                heights[i] = modes[i].getPhysicalHeight();
+                if (modes[i].getModeId() == current.getModeId()) {
+                    currentIndex = i;
+                }
+            }
+            return FrameTiming.pick90Mode(rates, widths, heights, currentIndex) >= 0;
+        } catch (Throwable t) {
+            return false;
         }
     }
 
@@ -508,7 +555,8 @@ public final class FrameGen {
             }
             if (Build.VERSION.SDK_INT >= 30) {
                 try {
-                    real.setFrameRate(currentRefreshRate(), Surface.FRAME_RATE_COMPATIBILITY_DEFAULT);
+                    real.setFrameRate(mode == FrameTiming.BLEND90 ? 90f : currentRefreshRate(),
+                            Surface.FRAME_RATE_COMPATIBILITY_DEFAULT);
                 } catch (Throwable ignored) {
                     // only a hint
                 }
@@ -558,7 +606,7 @@ public final class FrameGen {
             }
             formatChecked = true;
             int transfer = f.E == null ? -1 : f.E.c;
-            String why = FrameTiming.passThroughReason(f.v, f.w, f.z, transfer, f.s != null);
+            String why = FrameTiming.passThroughReason(f.v, f.w, f.z, transfer, f.s != null, mode);
             if (why != null) {
                 passThrough(why, false);
                 return false;
@@ -603,12 +651,12 @@ public final class FrameGen {
                 ts[i] = ring[i].ts;
             }
             long interval = FrameTiming.typicalInterval(ts, count);
-            if (count == RING && interval > 0 && interval < FrameTiming.MIN_INTERVAL_NS) {
+            if (count == RING && interval > 0 && interval < FrameTiming.minInterval(mode)) {
                 passThrough("already " + Math.round(1e9 / interval) + " fps", false);
                 return;
             }
             boolean was = interpolating;
-            interpolating = interval == 0 || FrameTiming.interpolates(interval);
+            interpolating = interval == 0 || FrameTiming.interpolates(interval, mode);
             if (was != interpolating || seq == 1) {
                 Log.i(TAG, interpolating ? "generating frames" : "no in-between frames (" + interval / 1000 + " us/frame)");
                 FpsOverlay.report(player, interpolating ? working() : "not needed at this frame rate");

@@ -389,6 +389,36 @@ def framegen_settings(s):
             + "->settingsSection(Ljava/lang/String;ZLj1/o;Lb1/u;II)V\n" + s[j:])
 
 
+UPDATE = "Lcom/chq/fix/Update;"
+
+
+def _swap_const(s, old, call, result):
+    assert s.count(old) == 1, old
+    return s.replace(old, "    invoke-static {}, " + UPDATE + "->" + call + "\n\n    " + result + "\n")
+
+
+def update_check_url(s):
+    """Update check (d.i): read version.json from this fork's repository, not cinemahq.app."""
+    return _swap_const(s, '    const-string v1, "https://cinemahq.app/v/version.json"\n',
+                       "versionUrl()Ljava/lang/String;", "move-result-object v1")
+
+
+def update_download_url(s):
+    """Update download (ad.a): fetch the APK from this fork's repository."""
+    return _swap_const(s, '    const-string v0, "https://chq-api.ddns.me/chqdl/release.apk"\n',
+                       "apkUrl()Ljava/lang/String;", "move-result-object v0")
+
+
+def update_installed_version(s):
+    """Update check result (i0.b1): compare version.json's Version with this build's, not 901."""
+    anchor = "    iget v1, v2, Lsb/a1;->a:I\n"
+    i = s.index(anchor)
+    old = "    const/16 v3, 0x385\n"
+    j = s.index(old, i)
+    assert j - i < 200 and s.count(old) == 1
+    return s[:j] + "    invoke-static {}, " + UPDATE + "->installed()I\n\n    move-result v3\n" + s[j + len(old):]
+
+
 def main():
     root = sys.argv[1]
     for rel in ("ec/k1.smali", "ec/e1.smali", "ec/a1.smali"):
@@ -421,6 +451,9 @@ def main():
     edit(root, "d6/g0.smali", framegen_output)
     edit(root, "v6/v.smali", framegen_early_release)
     edit(root, "ic/d0.smali", framegen_settings)
+    edit(root, "d/i.smali", update_check_url)
+    edit(root, "ad/a.smali", update_download_url)
+    edit(root, "i0/b1.smali", update_installed_version)
 
 
 if __name__ == "__main__":

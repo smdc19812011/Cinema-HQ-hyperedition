@@ -223,6 +223,64 @@ public class FrameGenTest {
                 && FrameTiming.pickDisplayMode(0f, tv, w, h, 0) == -1, "");
         check("M10 off by default", !FrameGen.matchFrameRate(), "");
 
+        // ---- 90 fps frame blending
+        int b90 = FrameTiming.BLEND90;
+        check("N1 at 90 Hz, 24/30/50/60 fps get in-between frames", FrameTiming.interpolates(41_708_333L, b90)
+                && FrameTiming.interpolates(33_366_666L, b90) && FrameTiming.interpolates(20 * MS, b90)
+                && FrameTiming.interpolates(16_683_333L, b90) && FrameTiming.interpolates(16_666_667L, b90), "");
+        check("N2 at 90 Hz, 90/120 fps don't", !FrameTiming.interpolates(11_111_111L, b90)
+                && !FrameTiming.interpolates(8_333_333L, b90), "");
+        check("N3 other modes unchanged", !FrameTiming.interpolates(16_683_333L, FrameTiming.BLEND)
+                && !FrameTiming.interpolates(20 * MS, FrameTiming.MOTION), "");
+        check("N4 60 fps video goes through 90 fps blending, 90 fps and HDR/4K don't",
+                FrameTiming.passThroughReason(1920, 1080, 59.94f, -1, false, b90) == null
+                        && FrameTiming.passThroughReason(1920, 1080, 60f, -1, false, b90) == null
+                        && FrameTiming.passThroughReason(1920, 1080, 90f, -1, false, b90) != null
+                        && "HDR video".equals(FrameTiming.passThroughReason(1920, 1080, 24f, 6, false, b90))
+                        && FrameTiming.passThroughReason(3840, 2160, 24f, -1, false, b90) != null, "");
+        float[] modes90 = {60f, 90f, 120f, 90f, 89.91f};
+        int[] w90 = {1920, 1920, 1920, 3840, 3840};
+        int[] h90 = {1080, 1080, 1080, 2160, 2160};
+        check("N5 picks the 90 Hz mode at the current resolution", FrameTiming.pick90Mode(modes90, w90, h90, 0) == 1, "");
+        check("N6 4K: the 4K 90 Hz mode, exact 90 over 89.91", FrameTiming.pick90Mode(modes90, w90, h90, 4) == 3,
+                "" + FrameTiming.pick90Mode(modes90, w90, h90, 4));
+        check("N7 no 90 Hz mode (60/120 only), or unknown current mode: -1",
+                FrameTiming.pick90Mode(new float[]{60f, 120f}, new int[]{1920, 1920}, new int[]{1080, 1080}, 0) == -1
+                        && FrameTiming.pick90Mode(modes90, w90, h90, -1) == -1, "");
+        FrameTiming.Capability c90 = FrameTiming.evaluate(90f, true, true, true, 1.0, 2.0, 4.0, 4.5, 2.0, 2.5);
+        check("N8 fast GPU with a 90 Hz mode: 90 fps blending offered", c90.blend90 && c90.blend90Why == null
+                && c90.blend && c90.motion, c90.blend90Why);
+        FrameTiming.Capability no90 = FrameTiming.evaluate(60f, false, true, true, 1.0, 2.0, 4.0, 4.5, 2.0, 2.5);
+        check("N9 no 90 Hz mode: advised against, says why", !no90.blend90 && no90.blend90Why.contains("90 Hz")
+                && no90.blend, no90.blend90Why);
+        // blending: 30*1.5 + 60*7 = 465 ms/s fits; at 90 fps: 30*1.5 + 90*7 = 675 ms/s does not
+        FrameTiming.Capability tight = FrameTiming.evaluate(90f, true, true, true, 1.5, 7.0, 9, 9, 9, 9);
+        check("N10 GPU fits 60 but not 90 blended frames a second", tight.blend && !tight.blend90
+                && tight.blend90Why.contains("too slow"), tight.blend90Why);
+        FrameTiming.Capability legacy = FrameTiming.evaluate(60f, true, true, 1.0, 2.0, 4.0, 4.5, 2.0, 2.5);
+        check("N11 old evaluate: no 90 Hz assumed", !legacy.blend90 && legacy.blend, legacy.blend90Why);
+        String ov90 = FrameTiming.overlayText(90, 24, 0, b90, "working", 90f);
+        check("N12 overlay names 90 fps blending and shows 90 Hz", ov90.startsWith("90 fps (video 24 fps)")
+                && ov90.contains("frame blending (90 fps)") && ov90.contains("Display: 90 Hz"), ov90);
+        check("N13 settings label", "Frame blending at 90 fps".equals(FrameGen.label(b90)), FrameGen.label(b90));
+
+        // ---- update check points at this fork
+        check("U1 version.json and APK come from the fork's repository",
+                Update.versionUrl().equals("https://raw.githubusercontent.com/smdc19812011/cinema-hq-hyperedition/main/streamfix/version.json")
+                        && Update.apkUrl().endsWith("/streamfix/CinemaHQ-v9.1-streamfix.apk")
+                        && !Update.versionUrl().contains("cinemahq.app"), Update.versionUrl());
+        String vj = "";
+        try {
+            vj = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(
+                    System.getProperty("versionJson", "../version.json"))), "UTF-8");
+        } catch (Exception e) {
+            vj = e.toString();
+        }
+        java.util.regex.Matcher vm = java.util.regex.Pattern.compile("\"Version\"\\s*:\\s*(\\d+)").matcher(vj);
+        check("U2 version.json's Version equals this build's (no false update prompt)",
+                vm.find() && Integer.parseInt(vm.group(1)) == Update.installed() && vj.contains("\"Changelog\""), vj);
+        check("U3 newer than the original v9.1 (901)", Update.installed() > 901, "" + Update.installed());
+
         System.out.println(failures == 0 ? "ALL PASS" : failures + " FAILED");
         System.exit(failures == 0 ? 0 : 1);
     }
