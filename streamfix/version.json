@@ -1,4 +1,4 @@
 {
-  "Version": 903,
-  "Changelog": "Streamfix v6.6: Playback focus (Settings > Video). While a video plays, source checks wait and frame generation gets priority. The FPS box shows missed refreshes."
+  "Version": 904,
+  "Changelog": "Streamfix v6.7: frame blending at 120 fps for TVs with a 120 Hz mode (Settings > Video > Frame generation)."
 }

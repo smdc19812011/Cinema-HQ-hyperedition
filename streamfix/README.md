@@ -5,10 +5,11 @@ captions or change audio language. v5 also adds **Media Queue** and **Continue W
 main menu, and v6 adds optional **frame generation** to play 24/25/30 fps video at 50/60 fps,
 **match frame rate** to switch the TV to each video's frame rate, and an on-screen FPS display.
 v6.5 adds **frame blending at 90 fps** and points the app's update check at this repository, and
-v6.6 adds **playback focus** to leave more of the device to the video. It's for personal use: it isn't from or endorsed by Inside4ndroid, and it's signed with
+v6.6 adds **playback focus** to leave more of the device to the video, and v6.7 adds **frame
+blending at 120 fps** for TVs with a 120 Hz mode. It's for personal use: it isn't from or endorsed by Inside4ndroid, and it's signed with
 a different key from the official app.
 
-**[`CinemaHQ-v9.1-streamfix.apk`](CinemaHQ-v9.1-streamfix.apk)** (v6.6, update version 903)
+**[`CinemaHQ-v9.1-streamfix.apk`](CinemaHQ-v9.1-streamfix.apk)** (v6.7, update version 904)
 
 ## Why playback stalled
 
@@ -152,7 +153,14 @@ a different key from the official app.
   after don't agree (things appearing or disappearing), it falls back towards the nearer real
   frame.
 
-**Frame blending at 90 fps** (v6.5):
+**Frame blending at 90 fps** (v6.5) and **at 120 fps** (v6.7):
+
+- Two choices under Frame generation, one for 90 Hz and one for 120 Hz screens. They work the
+  same way; everything below about 90 Hz applies to 120 Hz too. 120 fps needs 120 Hz offered at
+  the TV's current resolution (119.88 Hz counts), and a GPU that can blend 120 frames a second.
+  60 fps video on a 120 Hz screen gets one blended frame between each pair, the smoothest case.
+  Many Android TV boxes and TVs only offer 120 Hz at 1080p or not at all, so check the reason
+  shown in the list if it's dimmed.
 
 - A fourth choice under **Settings → Video → Frame generation**. While it's working on a video, the
   app asks the TV for its 90 Hz mode and blends frames up to 90 per second. When the video ends,
@@ -203,9 +211,9 @@ a different key from the official app.
 - `version.json` holds `Version`, a whole number in the app's scheme (major × 100 + minor, so 902
   shows as v9.2), and `Changelog`, the text shown in the update prompt. The app offers the update
   when `Version` is higher than its own.
-- This build is 903 (v6.5 was 902, so v6.5 offers it as an update). Builds before v6.5 still check cinemahq.app; install one of these by hand once.
+- This build is 904 (v6.5 was 902, v6.6 903, so both offer it as an update). Builds before v6.5 still check cinemahq.app; install one of these by hand once.
 - To publish an update:
-  1. Raise `INSTALLED` in `src/com/chq/fix/Update.java` (to 904, say) and rebuild.
+  1. Raise `INSTALLED` in `src/com/chq/fix/Update.java` (to 905, say) and rebuild.
   2. Set `Version` in `version.json` to the same number and write the changelog.
   3. Commit the new APK and `version.json` together and push to `main`.
 
@@ -326,7 +334,7 @@ server. All 15 tests pass:
 | Remove and Clear All on the queue screen | change only the queue |
 
 `test/FrameGenTest.java` checks frame generation's timing and device decisions, match frame rate's
-display mode choice, 90 fps blending, playback focus, the FPS display and the update addresses. All 75 tests pass:
+display mode choice, 90 and 120 fps blending, playback focus, the FPS display and the update addresses. All 88 tests pass:
 
 | Test | Result |
 |---|---|
@@ -345,9 +353,12 @@ display mode choice, 90 fps blending, playback focus, the FPS display and the up
 | Frame blending at 90 fps | at 90 Hz, 24/30/50/60 fps get in-between frames, 90/120 fps don't; other modes unchanged; 60 fps video goes through, 90 fps, HDR and 4K don't |
 | 90 Hz display mode | 90 Hz at the current resolution (exact 90 Hz preferred over 89.91); none on a 60/120 Hz TV |
 | Device check for 90 fps blending | offered on a fast GPU with a 90 Hz mode; dimmed with "no 90 Hz mode" without one; dimmed as too slow when 60 blended frames a second fit but 90 don't |
+| Frame blending at 120 fps | 24/30/50/60 fps get in-between frames, 120 fps doesn't; 60 fps video goes through, 120 fps, HDR and 4K don't |
+| 120 Hz display mode | 120 Hz at the current resolution, exact 120 preferred over 119.88, 119.88 used when it's the only one; none on a 60/100 Hz TV; a 120 Hz TV has no 90 Hz mode |
+| Device check for 120 fps blending | offered on a fast GPU with a 120 Hz mode (90 dimmed there); dimmed as too slow when 120 blended frames a second don't fit but 90 do; dimmed with "no 120 Hz mode" without one |
 | Playback focus | on by default; far buffer uses 1 connection only while generating frames with focus on; frame generation thread at display priority (−8) with focus on; source checks run when no video plays |
 | Missed refreshes | percentage of the last second's refreshes; shown only while frame generation works |
-| Update check | version.json and the APK come from this repository; version.json's Version equals this build's (903), above the official 901 |
+| Update check | version.json and the APK come from this repository; version.json's Version equals this build's (904), above the official 901 |
 | FPS display status | follows the current video only; keeps the skip reason when the player gets its surface back; clears when the player lets go of the surface; off by default |
 
 `test/shader_test.py` runs the shipped shaders on Mesa's software OpenGL ES 2 with test frames
@@ -369,10 +380,10 @@ a check like the one Android runs when it loads the app. All patched code passes
 failures are 5 methods the patches don't touch, which fail the same way in the official APK
 (dex2jar loses some type information when it converts them).
 
-The engine, the menu logic, frame generation's timing, match frame rate's and 90 fps blending's
+The engine, the menu logic, frame generation's timing, match frame rate's and 90/120 fps blending's
 mode choice, and the update addresses were tested on a desktop JVM, the shaders on a software GPU, and the patched APK was decompiled and
 type-checked. It hasn't been run on a device. The menu entries, the Queue button, the Frame
-generation setting, Match frame rate, the 90 Hz switch, the update prompt from this repository and the FPS box haven't been seen on screen yet, and frame
+generation setting, Match frame rate, the 90/120 Hz switch, the update prompt from this repository and the FPS box haven't been seen on screen yet, and frame
 generation's speed on a real TV GPU is unknown. The device check is there to grey out what a TV
 can't keep up with, and frame generation turns itself off if the GPU falls behind.
 
@@ -398,7 +409,7 @@ adb logcat -s CHQ-Parallel CHQ-Health CHQ-Providers CHQ-Menu CHQ-FrameGen
 `CHQ-Health` logs each source check, and `CHQ-Providers` logs how long each provider took and
 which ones were cut off. `CHQ-Menu` logs problems adding the menu entries or saving the queue.
 `CHQ-FrameGen` logs the device check timings, whether each video gets in-between frames, and why
-frame generation skipped or stopped, and each display switch Match frame rate or 90 fps blending makes. It also logs if
+frame generation skipped or stopped, and each display switch Match frame rate or 90/120 fps blending makes. It also logs if
 the FPS box can't find the screen to draw on.
 
 ## Rebuilding

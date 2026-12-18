@@ -9,6 +9,8 @@ final class FrameTiming {
     static final int MOTION = 2;
     /** Frame blending with the display switched to 90 Hz; 50/60 fps video gets in-between frames too. */
     static final int BLEND90 = 3;
+    /** The same with the display switched to 120 Hz. */
+    static final int BLEND120 = 4;
 
     /** Media3's normal limit for releasing a frame ahead of its display time. */
     static final long NORMAL_EARLY_US = 50_000;
@@ -18,7 +20,7 @@ final class FrameTiming {
     /** Sources between these frame intervals get in-between frames (about 14 to 49 fps). */
     static final long MIN_INTERVAL_NS = 20_400_000L;
     static final long MAX_INTERVAL_NS = 72_000_000L;
-    /** At 90 Hz, sources up to 60 fps get in-between frames (about 62 fps and up don't). */
+    /** At 90/120 Hz, sources up to 60 fps get in-between frames (about 62 fps and up don't). */
     static final long MIN_INTERVAL_90_NS = 16_000_000L;
 
     static final int MAX_WIDTH = 1920;
@@ -85,14 +87,19 @@ final class FrameTiming {
         return interpolates(intervalNs, BLEND);
     }
 
-    /** The same for a frame generation mode: 90 fps blending also takes 50/60 fps sources. */
+    /** The same for a frame generation mode: 90/120 fps blending also takes 50/60 fps sources. */
     static boolean interpolates(long intervalNs, int mode) {
         return intervalNs >= minInterval(mode) && intervalNs <= MAX_INTERVAL_NS;
     }
 
     /** Frame intervals shorter than this are already smooth for the mode. */
     static long minInterval(int mode) {
-        return mode == BLEND90 ? MIN_INTERVAL_90_NS : MIN_INTERVAL_NS;
+        return targetHz(mode) > 0 ? MIN_INTERVAL_90_NS : MIN_INTERVAL_NS;
+    }
+
+    /** The refresh rate a mode switches the display to (90 or 120), or 0 for modes that don't. */
+    static int targetHz(int mode) {
+        return mode == BLEND90 ? 90 : mode == BLEND120 ? 120 : 0;
     }
 
     /**
@@ -103,7 +110,7 @@ final class FrameTiming {
         return passThroughReason(width, height, fps, colorTransfer, drm, BLEND);
     }
 
-    /** The same for a frame generation mode: 90 fps blending takes video up to 60 fps. */
+    /** The same for a frame generation mode: 90/120 fps blending takes video up to 60 fps. */
     static String passThroughReason(int width, int height, float fps, int colorTransfer, boolean drm, int mode) {
         if (colorTransfer == 6 || colorTransfer == 7) {
             return "HDR video";
@@ -114,7 +121,7 @@ final class FrameTiming {
         if (width > 0 && height > 0 && (Math.max(width, height) > MAX_WIDTH || Math.min(width, height) > MAX_HEIGHT)) {
             return "larger than 1080p (" + width + "x" + height + ")";
         }
-        if (fps >= (mode == BLEND90 ? 61f : 49f)) {
+        if (fps >= (targetHz(mode) > 0 ? 61f : 49f)) {
             return "already " + Math.round(fps) + " fps";
         }
         return null;
@@ -135,6 +142,8 @@ final class FrameTiming {
         final boolean motionLight;
         final boolean blend90;
         final String blend90Why;
+        final boolean blend120;
+        final String blend120Why;
 
         Capability(boolean blend, String blendWhy, boolean motion, String motionWhy, boolean motionLight) {
             this(blend, blendWhy, motion, motionWhy, motionLight, false, "not checked");
@@ -142,6 +151,11 @@ final class FrameTiming {
 
         Capability(boolean blend, String blendWhy, boolean motion, String motionWhy, boolean motionLight,
                    boolean blend90, String blend90Why) {
+            this(blend, blendWhy, motion, motionWhy, motionLight, blend90, blend90Why, false, "not checked");
+        }
+
+        Capability(boolean blend, String blendWhy, boolean motion, String motionWhy, boolean motionLight,
+                   boolean blend90, String blend90Why, boolean blend120, String blend120Why) {
             this.blend = blend;
             this.blendWhy = blendWhy;
             this.motion = motion;
@@ -149,6 +163,17 @@ final class FrameTiming {
             this.motionLight = motionLight;
             this.blend90 = blend90;
             this.blend90Why = blend90Why;
+            this.blend120 = blend120;
+            this.blend120Why = blend120Why;
+        }
+
+        /** Whether the device check recommends a 90/120 fps blending mode, and why not. */
+        boolean recommends(int mode) {
+            return mode == BLEND120 ? blend120 : blend90;
+        }
+
+        String whyNot(int mode) {
+            return mode == BLEND120 ? blend120Why : blend90Why;
         }
     }
 
@@ -173,6 +198,14 @@ final class FrameTiming {
     static Capability evaluate(float maxDisplayHz, boolean has90, boolean gles2, boolean highp, double copyMs,
                                double blendMs, double motionMs, double interpMs, double lightMotionMs,
                                double lightInterpMs) {
+        return evaluate(maxDisplayHz, has90, false, gles2, highp, copyMs, blendMs, motionMs, interpMs, lightMotionMs,
+                lightInterpMs);
+    }
+
+    /** The same, plus 120 fps blending: a 120 Hz mode, and 120 blended frames a second must fit. */
+    static Capability evaluate(float maxDisplayHz, boolean has90, boolean has120, boolean gles2, boolean highp,
+                               double copyMs, double blendMs, double motionMs, double interpMs, double lightMotionMs,
+                               double lightInterpMs) {
         boolean lightRuns = copyMs >= 0 && lightMotionMs >= 0 && lightInterpMs >= 0;
         String common = null;
         if (maxDisplayHz < 49f) {
@@ -181,7 +214,7 @@ final class FrameTiming {
             common = "no OpenGL ES 2 support";
         }
         if (common != null) {
-            return new Capability(false, common, false, common, lightRuns, false, common);
+            return new Capability(false, common, false, common, lightRuns, false, common, false, common);
         }
         String blendWhy = null;
         if (copyMs < 0 || blendMs < 0) {
@@ -192,17 +225,8 @@ final class FrameTiming {
                 blendWhy = busy(perSecond);
             }
         }
-        String blend90Why = null;
-        if (copyMs < 0 || blendMs < 0) {
-            blend90Why = "the graphics driver rejected it";
-        } else if (!has90) {
-            blend90Why = "the screen has no 90 Hz mode at this resolution";
-        } else {
-            double perSecond = 30 * copyMs + 90 * blendMs;
-            if (perSecond > GPU_BUDGET_MS_PER_S) {
-                blend90Why = busy(perSecond);
-            }
-        }
+        String blend90Why = highRateWhy(90, has90, copyMs, blendMs);
+        String blend120Why = highRateWhy(120, has120, copyMs, blendMs);
         double full = copyMs >= 0 && motionMs >= 0 && interpMs >= 0
                 ? 30 * (copyMs + motionMs) + 60 * interpMs : -1;
         double light = lightRuns ? 30 * (copyMs + lightMotionMs) + 60 * lightInterpMs : -1;
@@ -225,7 +249,19 @@ final class FrameTiming {
             motionWhy = busy(useLight ? light : full);
         }
         return new Capability(blendWhy == null, blendWhy, motionWhy == null, motionWhy, useLight,
-                blend90Why == null, blend90Why);
+                blend90Why == null, blend90Why, blend120Why == null, blend120Why);
+    }
+
+    /** Why blending at {@code hz} fps isn't recommended (for a 30 fps video), or null. */
+    private static String highRateWhy(int hz, boolean hasMode, double copyMs, double blendMs) {
+        if (copyMs < 0 || blendMs < 0) {
+            return "the graphics driver rejected it";
+        }
+        if (!hasMode) {
+            return "the screen has no " + hz + " Hz mode at this resolution";
+        }
+        double perSecond = 30 * copyMs + hz * blendMs;
+        return perSecond > GPU_BUDGET_MS_PER_S ? busy(perSecond) : null;
     }
 
     private static String busy(double msPerSecond) {
@@ -261,7 +297,7 @@ final class FrameTiming {
             b.append("off");
         } else {
             b.append(mode == MOTION ? "motion interpolation"
-                    : mode == BLEND90 ? "frame blending (90 fps)" : "frame blending")
+                    : targetHz(mode) > 0 ? "frame blending (" + targetHz(mode) + " fps)" : "frame blending")
                     .append(" \u00b7 ").append(state == null ? "starting" : state);
         }
         if (displayHz > 1f) {
@@ -299,23 +335,30 @@ final class FrameTiming {
         return t;
     }
 
-    /**
-     * 90 fps blending: the display mode with a refresh rate of 90 Hz (89.5 to 90.5) at the current
-     * mode's resolution, the one closest to 90 Hz (the current mode on a tie). -1 when there is none.
-     */
+    /** 90 fps blending's display mode: {@link #pickRateMode} for 90 Hz. */
     static int pick90Mode(float[] rates, int[] widths, int[] heights, int current) {
+        return pickRateMode(90, rates, widths, heights, current);
+    }
+
+    /**
+     * 90/120 fps blending: the display mode with a refresh rate of {@code hz} (within 0.5 Hz, or
+     * 0.5% for 120: 119.88 counts) at the current mode's resolution, the one closest to {@code hz}
+     * (the current mode on a tie). -1 when there is none.
+     */
+    static int pickRateMode(int hz, float[] rates, int[] widths, int[] heights, int current) {
         if (current < 0 || current >= rates.length) {
             return -1;
         }
+        float tolerance = Math.max(0.5f, hz * 0.005f);
         int best = -1;
         for (int i = 0; i < rates.length; i++) {
-            if (widths[i] != widths[current] || heights[i] != heights[current] || rates[i] < 89.5f
-                    || rates[i] > 90.5f) {
+            if (widths[i] != widths[current] || heights[i] != heights[current]
+                    || Math.abs(rates[i] - hz) > tolerance) {
                 continue;
             }
-            float d = Math.abs(rates[i] - 90f);
-            if (best < 0 || d < Math.abs(rates[best] - 90f) - 0.001f
-                    || (Math.abs(d - Math.abs(rates[best] - 90f)) <= 0.001f && i == current)) {
+            float d = Math.abs(rates[i] - hz);
+            if (best < 0 || d < Math.abs(rates[best] - hz) - 0.001f
+                    || (Math.abs(d - Math.abs(rates[best] - hz)) <= 0.001f && i == current)) {
                 best = i;
             }
         }

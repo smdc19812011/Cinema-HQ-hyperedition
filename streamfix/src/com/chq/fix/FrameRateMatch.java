@@ -14,8 +14,8 @@ import android.view.WindowManager;
  * mode whose refresh rate fits the video (23.976 fps on 23.976 Hz, 25 on 50 Hz, 30 on 60 Hz), at the
  * current resolution, through the playing screen's window. The previous preference is put back
  * when the video ends. Skipped while frame generation is working, which wants the display at its
- * normal 50/60 Hz. Also switches the display to 90 Hz while "Frame blending at 90 fps" is working
- * (whether or not the setting is on). Runs on the main thread, twice a second, only while a video
+ * normal 50/60 Hz. Also switches the display to 90 or 120 Hz while "Frame blending at 90 / 120 fps"
+ * is working (whether or not the setting is on). Runs on the main thread, twice a second, only while a video
  * surface is in use; the video is the one {@link FpsOverlay} tracks.
  */
 final class FrameRateMatch {
@@ -33,8 +33,8 @@ final class FrameRateMatch {
     private static boolean decided;
     private static boolean skippedForFrameGen;
     private static float decidedFps;
-    /** The 90 Hz mode was asked for (or found missing) for 90 fps blending. */
-    private static boolean at90;
+    /** The 90/120 Hz mode was asked for (or found missing) for 90/120 fps blending. */
+    private static boolean atHigh;
 
     private static Window changedWindow;
     private static int savedModeId;
@@ -67,10 +67,10 @@ final class FrameRateMatch {
             Object p = FpsOverlay.player;
             Surface s = FpsOverlay.surface;
             boolean match = FrameGen.matchFrameRate();
-            boolean blend90 = FpsOverlay.mode == FrameTiming.BLEND90;
-            if ((!match && !blend90) || p == null || s == null || !s.isValid()) {
+            int highHz = FrameTiming.targetHz(FpsOverlay.mode);
+            if ((!match && highHz == 0) || p == null || s == null || !s.isValid()) {
                 restore();
-                at90 = false;
+                atHigh = false;
                 videoSurface = null;
                 running = false;
                 return;
@@ -80,19 +80,19 @@ final class FrameRateMatch {
                 videoSurface = s;
                 since = now;
                 decided = false;
-                at90 = false;
+                atHigh = false;
             }
             String state = FpsOverlay.state;
             boolean working = FrameTiming.isWorking(state);
-            if (blend90 && working) {
-                if (!at90) {
-                    at90 = ask90();
+            if (highHz > 0 && working) {
+                if (!atHigh) {
+                    atHigh = askRate(highHz);
                 }
                 main.postDelayed(FrameRateMatch::tick, TICK_MS);
                 return;
             }
-            if (at90) {
-                at90 = false; // 90 fps blending stopped (e.g. the GPU fell behind): back to normal
+            if (atHigh) {
+                atHigh = false; // 90/120 fps blending stopped (e.g. the GPU fell behind): back to normal
                 restore();
                 decided = false;
             }
@@ -175,10 +175,10 @@ final class FrameRateMatch {
     }
 
     /**
-     * 90 fps blending is working: asks for the 90 Hz mode at the current resolution. Returns false
+     * 90/120 fps blending is working: asks for the {@code hz} mode at the current resolution. Returns false
      * to try again on the next tick (between screens), true once done or once there is no such mode.
      */
-    private static boolean ask90() {
+    private static boolean askRate(int hz) {
         Activity a = FpsOverlay.resumedActivity();
         Display d = a == null ? null : a.getWindow().getDecorView().getDisplay();
         if (d == null) {
@@ -198,15 +198,15 @@ final class FrameRateMatch {
                 currentIndex = i;
             }
         }
-        int pick = FrameTiming.pick90Mode(rates, widths, heights, currentIndex);
+        int pick = FrameTiming.pickRateMode(hz, rates, widths, heights, currentIndex);
         if (pick < 0) {
             restore(); // drop a frame-rate-match mode from before frame generation started
-            Log.i(TAG, "90 fps blending: no 90 Hz display mode; blending at " + current.getRefreshRate() + " Hz");
+            Log.i(TAG, hz + " fps blending: no " + hz + " Hz display mode; blending at " + current.getRefreshRate() + " Hz");
         } else if (pick == currentIndex && changedWindow == null) {
-            Log.i(TAG, "90 fps blending: display already at " + rates[pick] + " Hz");
+            Log.i(TAG, hz + " fps blending: display already at " + rates[pick] + " Hz");
         } else {
             prefer(a.getWindow(), modes[pick].getModeId());
-            Log.i(TAG, "90 fps blending: display " + current.getRefreshRate() + " Hz -> " + rates[pick] + " Hz");
+            Log.i(TAG, hz + " fps blending: display " + current.getRefreshRate() + " Hz -> " + rates[pick] + " Hz");
         }
         return true;
     }

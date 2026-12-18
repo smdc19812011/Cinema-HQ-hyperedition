@@ -264,6 +264,49 @@ public class FrameGenTest {
                 && ov90.contains("frame blending (90 fps)") && ov90.contains("Display: 90 Hz"), ov90);
         check("N13 settings label", "Frame blending at 90 fps".equals(FrameGen.label(b90)), FrameGen.label(b90));
 
+        // ---- 120 fps frame blending
+        int b120 = FrameTiming.BLEND120;
+        check("T1 at 120 Hz, 24/30/50/60 fps get in-between frames, 120 fps doesn't",
+                FrameTiming.interpolates(41_708_333L, b120) && FrameTiming.interpolates(33_366_666L, b120)
+                        && FrameTiming.interpolates(20 * MS, b120) && FrameTiming.interpolates(16_683_333L, b120)
+                        && !FrameTiming.interpolates(8_333_333L, b120), "");
+        check("T2 60 fps video goes through 120 fps blending; 120 fps, HDR and 4K don't",
+                FrameTiming.passThroughReason(1920, 1080, 60f, -1, false, b120) == null
+                        && FrameTiming.passThroughReason(1920, 1080, 120f, -1, false, b120) != null
+                        && "HDR video".equals(FrameTiming.passThroughReason(1920, 1080, 24f, 7, false, b120))
+                        && FrameTiming.passThroughReason(3840, 2160, 24f, -1, false, b120) != null, "");
+        check("T3 target refresh rates", FrameTiming.targetHz(b120) == 120 && FrameTiming.targetHz(FrameTiming.BLEND90) == 90
+                && FrameTiming.targetHz(FrameTiming.BLEND) == 0 && FrameTiming.targetHz(FrameTiming.MOTION) == 0
+                && FrameTiming.targetHz(FrameTiming.OFF) == 0, "");
+        float[] tv120 = {60f, 120f, 119.88f, 60f, 120f, 100f};
+        int[] w120 = {1920, 1920, 1920, 3840, 3840, 1920};
+        int[] h120 = {1080, 1080, 1080, 2160, 2160, 1080};
+        check("T4 picks 120 Hz at the current resolution, exact 120 over 119.88",
+                FrameTiming.pickRateMode(120, tv120, w120, h120, 0) == 1, "" + FrameTiming.pickRateMode(120, tv120, w120, h120, 0));
+        check("T5 4K: the 4K 120 Hz mode", FrameTiming.pickRateMode(120, tv120, w120, h120, 3) == 4, "");
+        check("T6 119.88 Hz counts when it's the only one",
+                FrameTiming.pickRateMode(120, new float[]{60f, 119.88f}, new int[]{1920, 1920}, new int[]{1080, 1080}, 0) == 1, "");
+        check("T7 a 60/100 Hz TV has no 120 Hz mode, and a 120 Hz TV no 90 Hz one",
+                FrameTiming.pickRateMode(120, new float[]{60f, 100f}, new int[]{1920, 1920}, new int[]{1080, 1080}, 0) == -1
+                        && FrameTiming.pickRateMode(90, tv120, w120, h120, 0) == -1, "");
+        FrameTiming.Capability c120 = FrameTiming.evaluate(120f, false, true, true, true, 1.0, 2.0, 4.0, 4.5, 2.0, 2.5);
+        check("T8 fast GPU on a 60/120 Hz TV: 120 offered, 90 not", c120.blend120 && c120.blend120Why == null
+                && !c120.blend90 && c120.blend90Why.contains("90 Hz"), c120.blend120Why);
+        // at 120 fps: 30*1.5 + 120*5 = 645 ms/s fits; 30*1.5 + 120*5.5 = 705 does not (90 fps: 540, fits)
+        FrameTiming.Capability fits = FrameTiming.evaluate(120f, true, true, true, true, 1.5, 5.0, 9, 9, 9, 9);
+        FrameTiming.Capability slow120 = FrameTiming.evaluate(120f, true, true, true, true, 1.5, 5.5, 9, 9, 9, 9);
+        check("T9 GPU budget at 120 blended frames a second", fits.blend120 && !slow120.blend120
+                && slow120.blend90 && slow120.blend120Why.contains("too slow"), slow120.blend120Why);
+        FrameTiming.Capability no120 = FrameTiming.evaluate(60f, true, false, true, true, 1.0, 2.0, 4.0, 4.5, 2.0, 2.5);
+        check("T10 no 120 Hz mode: advised against, says why", !no120.blend120 && no120.blend120Why.contains("120 Hz")
+                && no120.blend90, no120.blend120Why);
+        String ov120 = FrameTiming.overlayText(120, 24, 0, b120, "working", 120f);
+        check("T11 overlay names 120 fps blending", ov120.startsWith("120 fps (video 24 fps)")
+                && ov120.contains("frame blending (120 fps)") && ov120.contains("Display: 120 Hz"), ov120);
+        check("T12 settings label", "Frame blending at 120 fps".equals(FrameGen.label(b120)), FrameGen.label(b120));
+        check("T13 capability lookups by mode", c120.recommends(b120) && !c120.recommends(FrameTiming.BLEND90)
+                && c120.whyNot(FrameTiming.BLEND90).contains("90 Hz"), "");
+
         // ---- playback focus
         check("P1 on by default", FrameGen.playbackFocus(), "");
         check("P2 far buffer: one connection only while generating frames with focus on",
