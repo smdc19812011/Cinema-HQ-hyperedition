@@ -218,6 +218,9 @@ public final class SourceHealth {
         PROBES.execute(() -> {
             String text;
             try {
+                while (PlaybackFocus.holdChecks()) {
+                    Thread.sleep(2000); // playback focus: wait until the video stops
+                }
                 OkHttpClient client = ec.a1.b(url, headers).newBuilder()
                         .callTimeout(15, TimeUnit.SECONDS).build();
                 text = check(client, url, headers, qualityText, streamType).label();

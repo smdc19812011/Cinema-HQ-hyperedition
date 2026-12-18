@@ -41,6 +41,8 @@ final class FpsOverlay {
     private static long lastNs;
     private static long lastRendered;
     private static long lastPresents;
+    private static long lastRefreshes;
+    private static long lastMissed;
     private static boolean reflectionFailed;
 
     private FpsOverlay() {
@@ -129,16 +131,23 @@ final class FpsOverlay {
         long rendered = c == null ? 0 : c.e;
         FrameGen.Pipeline pipe = FrameGen.pipelineFor(s);
         long presents = pipe == null ? 0 : pipe.presents;
+        long refreshes = pipe == null ? 0 : pipe.refreshes;
+        long missed = pipe == null ? 0 : pipe.missedRefreshes;
         int dropped = c == null ? 0 : c.g;
-        boolean restart = c != counters || rendered < lastRendered || presents < lastPresents;
+        boolean restart = c != counters || rendered < lastRendered || presents < lastPresents
+                || refreshes < lastRefreshes;
         long dt = now - lastNs;
         int videoFps = restart ? 0 : FrameTiming.rate(rendered - lastRendered, dt);
         int shownFps = restart ? 0 : FrameTiming.rate(presents - lastPresents, dt);
         counters = c; // a new video or renderer starts counting again
         lastNs = now;
         lastRendered = rendered;
+        int missedPct = restart ? -1 : FrameTiming.missedPercent(missed - lastMissed, refreshes - lastRefreshes);
         lastPresents = presents;
-        view.setText(FrameTiming.overlayText(shownFps, videoFps, dropped, mode, state, FrameGen.currentRefreshRate()));
+        lastRefreshes = refreshes;
+        lastMissed = missed;
+        view.setText(FrameTiming.overlayText(shownFps, videoFps, dropped, mode, state, FrameGen.currentRefreshRate(),
+                missedPct));
     }
 
     private static void show(Activity a) {

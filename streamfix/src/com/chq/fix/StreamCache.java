@@ -524,7 +524,7 @@ final class StreamCache {
         if (c.state != EMPTY) {
             return true;
         }
-        if (active >= maxWorkers || !reserve(c.size, false)) {
+        if (active >= PlaybackFocus.farConnections(maxWorkers) || !reserve(c.size, false)) {
             return false;
         }
         start(c);

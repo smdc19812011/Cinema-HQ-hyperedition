@@ -244,6 +244,12 @@ final class FrameTiming {
      * (left out when 0).
      */
     static String overlayText(int shownFps, int videoFps, int dropped, int mode, String state, float displayHz) {
+        return overlayText(shownFps, videoFps, dropped, mode, state, displayHz, -1);
+    }
+
+    /** The same, with the share of screen refreshes frame generation missed (shown while working; -1: unknown). */
+    static String overlayText(int shownFps, int videoFps, int dropped, int mode, String state, float displayHz,
+                              int missedPercent) {
         boolean working = mode != OFF && isWorking(state);
         StringBuilder b = new StringBuilder();
         b.append(working ? shownFps : videoFps).append(" fps");
@@ -261,10 +267,18 @@ final class FrameTiming {
         if (displayHz > 1f) {
             b.append("\nDisplay: ").append(hz(displayHz)).append(" Hz");
         }
+        if (working && missedPercent >= 0) {
+            b.append("\nMissed refreshes: ").append(missedPercent).append('%');
+        }
         if (dropped > 0) {
             b.append("\nDropped frames: ").append(dropped);
         }
         return b.toString();
+    }
+
+    /** Percent of {@code total} refreshes that were missed, or -1 for none counted. */
+    static int missedPercent(long missed, long total) {
+        return total <= 0 || missed < 0 ? -1 : (int) Math.min(100, Math.round(missed * 100.0 / total));
     }
 
     /** Frame generation status "working" or "working (light)". */

@@ -4,10 +4,11 @@ An unofficial build of Cinema HQ v9.1 that fixes the stalls when you rewind, fas
 captions or change audio language. v5 also adds **Media Queue** and **Continue Watching** to the
 main menu, and v6 adds optional **frame generation** to play 24/25/30 fps video at 50/60 fps,
 **match frame rate** to switch the TV to each video's frame rate, and an on-screen FPS display.
-v6.5 adds **frame blending at 90 fps** and points the app's update check at this repository. It's for personal use: it isn't from or endorsed by Inside4ndroid, and it's signed with
+v6.5 adds **frame blending at 90 fps** and points the app's update check at this repository, and
+v6.6 adds **playback focus** to leave more of the device to the video. It's for personal use: it isn't from or endorsed by Inside4ndroid, and it's signed with
 a different key from the official app.
 
-**[`CinemaHQ-v9.1-streamfix.apk`](CinemaHQ-v9.1-streamfix.apk)** (v6.5, update version 902)
+**[`CinemaHQ-v9.1-streamfix.apk`](CinemaHQ-v9.1-streamfix.apk)** (v6.6, update version 903)
 
 ## Why playback stalled
 
@@ -170,6 +171,29 @@ a different key from the official app.
   switched.
 - Updating re-runs the device check once, so it can look for a 90 Hz mode.
 
+**Playback focus** (v6.6):
+
+- **Settings → Video → Playback focus** is on by default. It holds back the app's other work while a
+  video plays, so frame generation (and the video itself) get more of the device.
+- While any video plays, source health checks wait. Each check downloads a 1 MB sample of its
+  link, 4 at a time, so starting a video before the Sources list finished checking used to leave
+  them downloading alongside the video. Checks still queued run once the video stops.
+- While frame generation is working:
+  - its thread runs at display priority, so Android wakes it in time for each screen refresh.
+    Most missed refreshes come from the thread starting late, not from the GPU being too slow.
+  - the far part of the 20-minute buffer downloads over one connection instead of three. The
+    near buffer just ahead of the play position (8 to 32 MB, depending on memory) keeps all
+    three, so seeking and recovering from a slow link are unchanged. One connection is still
+    much faster than the video plays, so the far buffer still fills, just more slowly.
+- Switch it off if anything misbehaves; everything then works as in v6.5.
+- Frame generation runs on the GPU, while downloading and the app's own screens mostly use the
+  CPU. So playback focus doesn't make the GPU any faster: what it changes is how promptly frame
+  generation gets its turn. To see whether it helps on your TV, turn on Show FPS and compare
+  the **Missed refreshes** line with it on and off.
+- Things on the TV itself also help: close other apps, set Developer options → Background
+  process limit to "At most 1 process", and turn the TV's own motion smoothing off while using
+  the app's frame generation.
+
 **Updates from this repository** (v6.5):
 
 - The app's built-in update check now reads [`version.json`](version.json) from this repository's
@@ -179,9 +203,9 @@ a different key from the official app.
 - `version.json` holds `Version`, a whole number in the app's scheme (major × 100 + minor, so 902
   shows as v9.2), and `Changelog`, the text shown in the update prompt. The app offers the update
   when `Version` is higher than its own.
-- This build is 902. Builds before v6.5 still check cinemahq.app; install this one by hand once.
+- This build is 903 (v6.5 was 902, so v6.5 offers it as an update). Builds before v6.5 still check cinemahq.app; install one of these by hand once.
 - To publish an update:
-  1. Raise `INSTALLED` in `src/com/chq/fix/Update.java` (to 903, say) and rebuild.
+  1. Raise `INSTALLED` in `src/com/chq/fix/Update.java` (to 904, say) and rebuild.
   2. Set `Version` in `version.json` to the same number and write the changelog.
   3. Commit the new APK and `version.json` together and push to `main`.
 
@@ -228,6 +252,9 @@ a different key from the official app.
     rate, not used (with the reason, for example HDR video or already 60 fps), or stopped because
     the GPU couldn't keep up.
   - the display's refresh rate (handy for checking Match frame rate).
+  - while frame generation is working, **Missed refreshes**: the share of screen refreshes in the
+    last second that got no new frame (v6.6). A few percent is normal; frame generation turns
+    itself off above 15%.
   - dropped frames, if any.
 - The frame rates are counted, not taken from the file: video fps is how many frames the decoder
   delivered in the last second, and the screen rate is how many frames frame generation drew.
@@ -299,7 +326,7 @@ server. All 15 tests pass:
 | Remove and Clear All on the queue screen | change only the queue |
 
 `test/FrameGenTest.java` checks frame generation's timing and device decisions, match frame rate's
-display mode choice, 90 fps blending, the FPS display and the update addresses. All 69 tests pass:
+display mode choice, 90 fps blending, playback focus, the FPS display and the update addresses. All 75 tests pass:
 
 | Test | Result |
 |---|---|
@@ -318,7 +345,9 @@ display mode choice, 90 fps blending, the FPS display and the update addresses. 
 | Frame blending at 90 fps | at 90 Hz, 24/30/50/60 fps get in-between frames, 90/120 fps don't; other modes unchanged; 60 fps video goes through, 90 fps, HDR and 4K don't |
 | 90 Hz display mode | 90 Hz at the current resolution (exact 90 Hz preferred over 89.91); none on a 60/120 Hz TV |
 | Device check for 90 fps blending | offered on a fast GPU with a 90 Hz mode; dimmed with "no 90 Hz mode" without one; dimmed as too slow when 60 blended frames a second fit but 90 don't |
-| Update check | version.json and the APK come from this repository; version.json's Version equals this build's (902), above the official 901 |
+| Playback focus | on by default; far buffer uses 1 connection only while generating frames with focus on; frame generation thread at display priority (−8) with focus on; source checks run when no video plays |
+| Missed refreshes | percentage of the last second's refreshes; shown only while frame generation works |
+| Update check | version.json and the APK come from this repository; version.json's Version equals this build's (903), above the official 901 |
 | FPS display status | follows the current video only; keeps the skip reason when the player gets its surface back; clears when the player lets go of the surface; off by default |
 
 `test/shader_test.py` runs the shipped shaders on Mesa's software OpenGL ES 2 with test frames

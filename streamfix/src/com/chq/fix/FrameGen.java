@@ -134,6 +134,33 @@ public final class FrameGen {
         return b;
     }
 
+    private static volatile Boolean playbackFocusCache;
+
+    /** Playback focus ({@link PlaybackFocus}); on unless switched off. */
+    static boolean playbackFocus() {
+        Boolean b = playbackFocusCache;
+        if (b == null) {
+            SharedPreferences p = prefs();
+            b = p == null || p.getBoolean("playback_focus", true);
+            playbackFocusCache = b;
+        }
+        return b;
+    }
+
+    static void setPlaybackFocus(boolean on) {
+        playbackFocusCache = on;
+        SharedPreferences p = prefs();
+        if (p != null) {
+            p.edit().putBoolean("playback_focus", on).apply();
+        }
+        bumpComposeVersion();
+    }
+
+    /** Frame generation is making in-between frames for at least one video. */
+    static boolean generating() {
+        return activePipes > 0;
+    }
+
     private static volatile Boolean matchFrameRateCache;
 
     static boolean matchFrameRate() {
@@ -250,6 +277,13 @@ public final class FrameGen {
                 setShowFps(!showFps());
                 return Unit.INSTANCE;
             };
+            Function0 focusClick = () -> {
+                setPlaybackFocus(!playbackFocus());
+                return Unit.INSTANCE;
+            };
+            ic.s0.p("Playback focus", playbackFocus()
+                    ? "On: while a video plays, source checks wait and frame generation gets priority"
+                    : "Off", v0.f.e(), null, focusClick, composer, 0, 0x8);
             ic.s0.p("Show FPS", showFps() ? "On: frame rate and frame generation status, top left while a video plays"
                     : "Off", v0.f.e(), null, fpsClick, composer, 0, 0x8);
             return Unit.INSTANCE;
@@ -474,6 +508,9 @@ public final class FrameGen {
         volatile boolean released;
         /** Frames drawn to the screen so far (read by the FPS overlay). */
         volatile long presents;
+        /** Screen refreshes while generating frames, and how many of them got no new frame. */
+        volatile long refreshes;
+        volatile long missedRefreshes;
         /** Motion interpolation runs in its light version (GL thread only). */
         private boolean light;
 
@@ -507,7 +544,7 @@ public final class FrameGen {
             this.player = player;
             this.real = real;
             this.mode = mode;
-            thread = new HandlerThread("chq-framegen");
+            thread = new HandlerThread("chq-framegen", PlaybackFocus.pipelinePriority());
             thread.start();
             handler = new Handler(thread.getLooper());
         }
@@ -706,6 +743,8 @@ public final class FrameGen {
                     if (skipped < 30) { // longer gaps are pauses or the app in the background
                         vsyncs += 1 + skipped;
                         missed += skipped;
+                        refreshes += 1 + skipped;
+                        missedRefreshes += skipped;
                     }
                     if (FrameTiming.tooSlow(missed, vsyncs)) {
                         if (mode == FrameTiming.MOTION && !light && gl.motionLight) {

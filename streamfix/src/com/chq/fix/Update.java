@@ -9,7 +9,7 @@ package com.chq.fix;
 public final class Update {
     static final String RAW = "https://raw.githubusercontent.com/smdc19812011/cinema-hq-hyperedition/main/streamfix/";
     /** This build's version. Must equal "Version" in streamfix/version.json when the APK is published. */
-    static final int INSTALLED = 902;
+    static final int INSTALLED = 903;
 
     private Update() {
     }

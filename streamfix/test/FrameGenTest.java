@@ -264,6 +264,24 @@ public class FrameGenTest {
                 && ov90.contains("frame blending (90 fps)") && ov90.contains("Display: 90 Hz"), ov90);
         check("N13 settings label", "Frame blending at 90 fps".equals(FrameGen.label(b90)), FrameGen.label(b90));
 
+        // ---- playback focus
+        check("P1 on by default", FrameGen.playbackFocus(), "");
+        check("P2 far buffer: one connection only while generating frames with focus on",
+                PlaybackFocus.farConnections(3, true, true) == 1 && PlaybackFocus.farConnections(3, true, false) == 3
+                        && PlaybackFocus.farConnections(3, false, true) == 3 && PlaybackFocus.farConnections(2, false, false) == 2,
+                "");
+        check("P3 frame generation thread at display priority with focus on",
+                PlaybackFocus.pipelinePriority(true) == -8 && PlaybackFocus.pipelinePriority(false) == 0, "");
+        check("P4 no video playing: source checks run", !PlaybackFocus.holdChecks(), "");
+        check("P5 missed refreshes as a percentage", FrameTiming.missedPercent(3, 60) == 5
+                && FrameTiming.missedPercent(0, 90) == 0 && FrameTiming.missedPercent(5, 0) == -1
+                && FrameTiming.missedPercent(200, 60) == 100, "");
+        String ovMiss = FrameTiming.overlayText(60, 24, 0, FrameTiming.BLEND, "working", 60f, 5);
+        String ovMissOff = FrameTiming.overlayText(0, 24, 0, FrameTiming.BLEND, "not used: HDR video", 60f, 5);
+        check("P6 FPS box shows missed refreshes only while working", ovMiss.contains("\nMissed refreshes: 5%")
+                && !ovMissOff.contains("Missed")
+                && !FrameTiming.overlayText(60, 24, 0, FrameTiming.BLEND, "working", 60f, -1).contains("Missed"), ovMiss);
+
         // ---- update check points at this fork
         check("U1 version.json and APK come from the fork's repository",
                 Update.versionUrl().equals("https://raw.githubusercontent.com/smdc19812011/cinema-hq-hyperedition/main/streamfix/version.json")
