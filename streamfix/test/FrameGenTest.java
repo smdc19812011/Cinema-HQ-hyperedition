@@ -325,6 +325,13 @@ public class FrameGenTest {
                 && !ovMissOff.contains("Missed")
                 && !FrameTiming.overlayText(60, 24, 0, FrameTiming.BLEND, "working", 60f, -1).contains("Missed"), ovMiss);
 
+        // ---- interface fixed to the built-in Netflix-style layout
+        check("L1 every saved skin choice becomes C-flix", "cflix".equals(Look.skinId(null))
+                && "cflix".equals(Look.skinId("classic")) && "cflix".equals(Look.skinId("arctic_zephyr"))
+                && "cflix".equals(Look.skinId("my-custom-skin")), "");
+        check("L2 installed skins are never loaded or listed", Look.installedSkin(null, "cflix") == null
+                && Look.installedSkins(null).isEmpty(), "");
+
         // ---- update check points at this fork
         check("U1 version.json and APK come from the fork's repository",
                 Update.versionUrl().equals("https://raw.githubusercontent.com/smdc19812011/cinema-hq-hyperedition/main/streamfix/version.json")

@@ -1,4 +1,4 @@
 {
-  "Version": 904,
-  "Changelog": "Streamfix v6.7: frame blending at 120 fps for TVs with a 120 Hz mode (Settings > Video > Frame generation)."
+  "Version": 905,
+  "Changelog": "Streamfix v6.8: the Netflix-style C-flix interface is now the only look (skins removed): top navigation, billboard banner and wide landscape rows."
 }

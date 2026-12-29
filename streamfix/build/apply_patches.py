@@ -419,6 +419,52 @@ def update_installed_version(s):
     return s[:j] + "    invoke-static {}, " + UPDATE + "->installed()I\n\n    move-result v3\n" + s[j + len(old):]
 
 
+LOOK = "Lcom/chq/fix/Look;"
+
+
+def look_root(s):
+    """Root screen (a0.u2): always the built-in C-flix layout, never an installed skin."""
+    read = ('    invoke-interface {v4, v5, v14}, Landroid/content/SharedPreferences;->getString'
+            '(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;\n')
+    assert s.count(read) == 1 and s.count('    const-string v5, "skin_id"\n') == 1
+    i = s.index(read) + len(read)
+    res = "    move-result-object v4\n"
+    j = s.index(res, i)
+    assert j - i < 80
+    j += len(res)
+    s = s[:j] + "\n    invoke-static {v4}, " + LOOK + "->skinId(Ljava/lang/String;)Ljava/lang/String;\n\n" \
+        "    move-result-object v4\n" + s[j:]
+    load = "Lnc/p;->e(Landroid/content/Context;Ljava/lang/String;)Lnc/k;"
+    assert s.count(load) == 1
+    return s.replace(load, LOOK + "->installedSkin(Landroid/content/Context;Ljava/lang/String;)Lnc/k;")
+
+
+def look_no_installed_skins(s):
+    """Start-up skin updates (bb.t), skin deep links (lb.h) and Settings (ic.s0) see no installed skins."""
+    old = "Lnc/p;->f(Landroid/content/Context;)Ljava/util/List;"
+    assert s.count(old) == 1
+    return s.replace(old, LOOK + "->installedSkins(Landroid/content/Context;)Ljava/util/List;")
+
+
+def look_settings_rows(s):
+    """Settings (ic.n0): the Skin, Skin manifest URL, Install / refresh skins and Update skins at
+    startup rows (between Language and Card Size) are replaced by calls that draw nothing."""
+    a = s.index("    const v2, 0x7f12034c\n")  # Skin
+    b = s.index("    const v2, 0x7f1202d6\n", a)  # Card Size
+    assert s.count("    const v2, 0x7f12034c\n") == 1
+    block = s[a:b]
+    row = "Lic/s0;->p(Ljava/lang/String;Ljava/lang/String;Lc2/f;Lp1/r;Lkotlin/jvm/functions/Function0;Lb1/u;II)V"
+    field = ("Lic/s0;->u(Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lc2/f;Lp1/r;"
+             "Ljava/lang/String;Le3/f0;Li0/p0;Ljava/lang/String;Ljava/lang/String;Lb1/u;II)V")
+    toggle = "Lic/s0;->t(Ljava/lang/String;Ljava/lang/String;ZLkotlin/jvm/functions/Function1;Lc2/f;ZLb1/u;II)V"
+    assert block.count(row) == 2 and block.count(field) == 1 and block.count(toggle) == 1
+    block = (block.replace(row, LOOK + "->hiddenRow" + row[len("Lic/s0;->p"):])
+             .replace(field, LOOK + "->hiddenField" + field[len("Lic/s0;->u"):])
+             .replace(toggle, LOOK + "->hiddenToggle" + toggle[len("Lic/s0;->t"):]))
+    assert "Lic/s0;->" not in block.replace("Lic/n0;", "")
+    return s[:a] + block + s[b:]
+
+
 def main():
     root = sys.argv[1]
     for rel in ("ec/k1.smali", "ec/e1.smali", "ec/a1.smali"):
@@ -454,6 +500,10 @@ def main():
     edit(root, "d/i.smali", update_check_url)
     edit(root, "ad/a.smali", update_download_url)
     edit(root, "i0/b1.smali", update_installed_version)
+    edit(root, "a0/u2.smali", look_root)
+    for rel in ("bb/t.smali", "lb/h.smali", "ic/s0.smali"):
+        edit(root, rel, look_no_installed_skins)
+    edit(root, "ic/n0.smali", look_settings_rows)
 
 
 if __name__ == "__main__":

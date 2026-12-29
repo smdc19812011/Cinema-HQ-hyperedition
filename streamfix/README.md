@@ -6,10 +6,11 @@ main menu, and v6 adds optional **frame generation** to play 24/25/30 fps video 
 **match frame rate** to switch the TV to each video's frame rate, and an on-screen FPS display.
 v6.5 adds **frame blending at 90 fps** and points the app's update check at this repository, and
 v6.6 adds **playback focus** to leave more of the device to the video, and v6.7 adds **frame
-blending at 120 fps** for TVs with a 120 Hz mode. It's for personal use: it isn't from or endorsed by Inside4ndroid, and it's signed with
+blending at 120 fps** for TVs with a 120 Hz mode. v6.8 removes skins and makes the app's built-in
+**Netflix-style interface** the only look. It's for personal use: it isn't from or endorsed by Inside4ndroid, and it's signed with
 a different key from the official app.
 
-**[`CinemaHQ-v9.1-streamfix.apk`](CinemaHQ-v9.1-streamfix.apk)** (v6.7, update version 904)
+**[`CinemaHQ-v9.1-streamfix.apk`](CinemaHQ-v9.1-streamfix.apk)** (v6.8, update version 905)
 
 ## Why playback stalled
 
@@ -179,6 +180,19 @@ a different key from the official app.
   switched.
 - Updating re-runs the device check once, so it can look for a 90 Hz mode.
 
+**Netflix-style interface, skins removed** (v6.8):
+
+- The app always uses its built-in **C-flix** layout, which the app itself describes as a
+  "Netflix-style look - top navigation, billboard hero and wide landscape rows". Its colours are
+  near-black (`#141414` background, `#181818` cards), white and grey text, a red accent
+  (`#E50914`) and a green highlight. It's the app's own design: it has no Netflix name or logo.
+- Skins are gone: whatever skin was chosen before, and any installed skin, is ignored. Settings
+  no longer shows Skin, Skin manifest URL, Install / refresh skins or Update skins at startup;
+  Language, Card Size, Text Size and Interface Layout stay. Installed skins aren't listed or
+  re-downloaded at start-up any more (their files stay on the device, unused).
+- C-flix was already one of the app's built-in skins, so every screen has a C-flix version. This
+  build doesn't redesign any screen; it locks the app to that one.
+
 **Playback focus** (v6.6):
 
 - **Settings → Video → Playback focus** is on by default. It holds back the app's other work while a
@@ -211,9 +225,9 @@ a different key from the official app.
 - `version.json` holds `Version`, a whole number in the app's scheme (major × 100 + minor, so 902
   shows as v9.2), and `Changelog`, the text shown in the update prompt. The app offers the update
   when `Version` is higher than its own.
-- This build is 904 (v6.5 was 902, v6.6 903, so both offer it as an update). Builds before v6.5 still check cinemahq.app; install one of these by hand once.
+- This build is 905 (v6.5 was 902, v6.6 903, v6.7 904, so all of them offer it as an update). Builds before v6.5 still check cinemahq.app; install one of these by hand once.
 - To publish an update:
-  1. Raise `INSTALLED` in `src/com/chq/fix/Update.java` (to 905, say) and rebuild.
+  1. Raise `INSTALLED` in `src/com/chq/fix/Update.java` (to 906, say) and rebuild.
   2. Set `Version` in `version.json` to the same number and write the changelog.
   3. Commit the new APK and `version.json` together and push to `main`.
 
@@ -334,7 +348,7 @@ server. All 15 tests pass:
 | Remove and Clear All on the queue screen | change only the queue |
 
 `test/FrameGenTest.java` checks frame generation's timing and device decisions, match frame rate's
-display mode choice, 90 and 120 fps blending, playback focus, the FPS display and the update addresses. All 88 tests pass:
+display mode choice, 90 and 120 fps blending, playback focus, the fixed interface, the FPS display and the update addresses. All 90 tests pass:
 
 | Test | Result |
 |---|---|
@@ -356,9 +370,10 @@ display mode choice, 90 and 120 fps blending, playback focus, the FPS display an
 | Frame blending at 120 fps | 24/30/50/60 fps get in-between frames, 120 fps doesn't; 60 fps video goes through, 120 fps, HDR and 4K don't |
 | 120 Hz display mode | 120 Hz at the current resolution, exact 120 preferred over 119.88, 119.88 used when it's the only one; none on a 60/100 Hz TV; a 120 Hz TV has no 90 Hz mode |
 | Device check for 120 fps blending | offered on a fast GPU with a 120 Hz mode (90 dimmed there); dimmed as too slow when 120 blended frames a second don't fit but 90 do; dimmed with "no 120 Hz mode" without one |
+| Fixed interface | any saved skin (none, classic, Arctic, a custom one) becomes C-flix; installed skins never loaded or listed |
 | Playback focus | on by default; far buffer uses 1 connection only while generating frames with focus on; frame generation thread at display priority (−8) with focus on; source checks run when no video plays |
 | Missed refreshes | percentage of the last second's refreshes; shown only while frame generation works |
-| Update check | version.json and the APK come from this repository; version.json's Version equals this build's (904), above the official 901 |
+| Update check | version.json and the APK come from this repository; version.json's Version equals this build's (905), above the official 901 |
 | FPS display status | follows the current video only; keeps the skip reason when the player gets its surface back; clears when the player lets go of the surface; off by default |
 
 `test/shader_test.py` runs the shipped shaders on Mesa's software OpenGL ES 2 with test frames
@@ -383,7 +398,7 @@ failures are 5 methods the patches don't touch, which fail the same way in the o
 The engine, the menu logic, frame generation's timing, match frame rate's and 90/120 fps blending's
 mode choice, and the update addresses were tested on a desktop JVM, the shaders on a software GPU, and the patched APK was decompiled and
 type-checked. It hasn't been run on a device. The menu entries, the Queue button, the Frame
-generation setting, Match frame rate, the 90/120 Hz switch, the update prompt from this repository and the FPS box haven't been seen on screen yet, and frame
+generation setting, Match frame rate, the 90/120 Hz switch, the C-flix interface and the missing skin rows, the update prompt from this repository and the FPS box haven't been seen on screen yet, and frame
 generation's speed on a real TV GPU is unknown. The device check is there to grey out what a TV
 can't keep up with, and frame generation turns itself off if the GPU falls behind.
 
