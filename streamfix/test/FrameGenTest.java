@@ -332,6 +332,17 @@ public class FrameGenTest {
         check("L2 installed skins are never loaded or listed", Look.installedSkin(null, "cflix") == null
                 && Look.installedSkins(null).isEmpty(), "");
 
+        // ---- Netflix-style touches
+        long grey = 0xFF2F2F2FL << 32, white = 0xFFFFFFFFL << 32;
+        check("L3 other buttons keep their colours", Look.buttonFill(grey, "Download") == grey
+                && Look.buttonInk(white, "Download") == white && Look.buttonFill(grey, null) == grey, "");
+        Look.PRIMARY.add("Watch");
+        check("L4 the Watch button is white with black text", Look.buttonFill(grey, "Watch") == 0xFFFFFFFF00000000L
+                && Look.buttonInk(white, "Watch") == 0xFF00000000000000L, "");
+        nc.j m = Look.cflixMetrics(new nc.j(40f, 40f, 130f, 195f, 346f, 220f, 124f, 280f, 220f, 92f, 138f));
+        check("L5 C-flix landscape cards 156x88, other sizes unchanged", m.f == 156f && m.g == 88f && m.a == 40f
+                && m.c == 130f && m.e == 346f && m.h == 280f && m.i == 220f && m.k == 138f, "");
+
         // ---- update check points at this fork
         check("U1 version.json and APK come from the fork's repository",
                 Update.versionUrl().equals("https://raw.githubusercontent.com/smdc19812011/cinema-hq-hyperedition/main/streamfix/version.json")

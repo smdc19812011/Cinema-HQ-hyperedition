@@ -8,10 +8,11 @@ v6.5 adds **frame blending at 90 fps** and points the app's update check at this
 v6.6 adds **playback focus** to leave more of the device to the video, and v6.7 adds **frame
 blending at 120 fps** for TVs with a 120 Hz mode. v6.8 removes skins and makes the app's built-in
 **Netflix-style interface** the only look, and v6.9 renames the app **Media-HQ** with a new
-opening animation, icons and TV banner. It's for personal use: it isn't from or endorsed by Inside4ndroid, and it's signed with
+opening animation, icons and TV banner. v7.0 makes the screens closer to Netflix (white Play
+buttons, smaller cards, red progress bar) and changes the opening to a glitch style. It's for personal use: it isn't from or endorsed by Inside4ndroid, and it's signed with
 a different key from the official app.
 
-**[`CinemaHQ-v9.1-streamfix.apk`](CinemaHQ-v9.1-streamfix.apk)** (v6.9, update version 906)
+**[`CinemaHQ-v9.1-streamfix.apk`](CinemaHQ-v9.1-streamfix.apk)** (v7.0, update version 907)
 
 ## Why playback stalled
 
@@ -181,13 +182,27 @@ a different key from the official app.
   switched.
 - Updating re-runs the device check once, so it can look for a 90 Hz mode.
 
+**Closer to Netflix** (v7.0), from screenshots of the TV:
+
+- The top bar's red brand now says **MEDIA HQ** (v6.9 missed it: it's drawn in code, `a.a`).
+- The **Watch** button on movie, show and episode pages and the **Play** button on the billboard
+  are white with black text; the other buttons stay dark grey. Labels marked this way are
+  remembered, so the music player's Play button may turn white too.
+- Only one **Queue** button on the movie page: v5 also put one after the watched toggle.
+- Landscape cards are **156 x 88 dp** instead of 220 x 124, so about six fit across a row instead
+  of four. Card Size in Settings still scales them.
+- The player's progress bar is **red** while playing; it used to be red only while selected and
+  dark grey otherwise.
+- New **opening animation**: a dim, drifting wall of film-still tiles (drawn, not real films);
+  MEDIA HQ arrives in glitch tears with colour-split stripes inside white-outlined letters, flickers
+  and glitches once more, then tears away to black. It's 3.5 s at 1080p60 like before, about 3 MB.
+- Not done yet: a darker fade behind the detail page text, and a red scrubber dot.
+
 **Renamed to Media-HQ** (v6.9):
 
 - The launcher, the TV home screen, the app's title bar and every message that said "CinemaHQ" or
   "Cinema HQ" now say **Media-HQ**, in all of the app's languages (282 strings).
-- New **opening animation** (3.5 s, 1080p, 60 fps like the old one): a red light sweep, the
-  MEDIA HQ letters rising in one by one over a red glow, a red bar drawing out underneath, a shine,
-  then a push-in fade to black.
+- New opening animation (replaced again in v7.0).
 - New launcher icons (MHQ), Android TV banner and splash logo in the old logo's style (heavy
   MEDIA, thin HQ) with the C-flix red, including the Christmas versions and the notification icon.
 - What stays: the `cinemahq.app` account site (sign-in, Cloud Sync) is the real address, so
@@ -244,9 +259,9 @@ a different key from the official app.
 - `version.json` holds `Version`, a whole number in the app's scheme (major × 100 + minor, so 902
   shows as v9.2), and `Changelog`, the text shown in the update prompt. The app offers the update
   when `Version` is higher than its own.
-- This build is 906 (v6.5 was 902, v6.6 903, v6.7 904, v6.8 905, so all of them offer it as an update). Builds before v6.5 still check cinemahq.app; install one of these by hand once.
+- This build is 907 (v6.5 was 902 ... v6.9 906, so all of them offer it as an update). Builds before v6.5 still check cinemahq.app; install one of these by hand once.
 - To publish an update:
-  1. Raise `INSTALLED` in `src/com/chq/fix/Update.java` (to 907, say) and rebuild.
+  1. Raise `INSTALLED` in `src/com/chq/fix/Update.java` (to 908, say) and rebuild.
   2. Set `Version` in `version.json` to the same number and write the changelog.
   3. Commit the new APK and `version.json` together and push to `main`.
 
@@ -367,7 +382,7 @@ server. All 15 tests pass:
 | Remove and Clear All on the queue screen | change only the queue |
 
 `test/FrameGenTest.java` checks frame generation's timing and device decisions, match frame rate's
-display mode choice, 90 and 120 fps blending, playback focus, the fixed interface, the FPS display and the update addresses. All 90 tests pass:
+display mode choice, 90 and 120 fps blending, playback focus, the fixed interface, the FPS display and the update addresses. All 93 tests pass:
 
 | Test | Result |
 |---|---|
@@ -389,10 +404,11 @@ display mode choice, 90 and 120 fps blending, playback focus, the fixed interfac
 | Frame blending at 120 fps | 24/30/50/60 fps get in-between frames, 120 fps doesn't; 60 fps video goes through, 120 fps, HDR and 4K don't |
 | 120 Hz display mode | 120 Hz at the current resolution, exact 120 preferred over 119.88, 119.88 used when it's the only one; none on a 60/100 Hz TV; a 120 Hz TV has no 90 Hz mode |
 | Device check for 120 fps blending | offered on a fast GPU with a 120 Hz mode (90 dimmed there); dimmed as too slow when 120 blended frames a second don't fit but 90 do; dimmed with "no 120 Hz mode" without one |
+| Netflix touches | Watch/Play white with black text, other buttons unchanged; C-flix landscape cards 156x88, other sizes unchanged |
 | Fixed interface | any saved skin (none, classic, Arctic, a custom one) becomes C-flix; installed skins never loaded or listed |
 | Playback focus | on by default; far buffer uses 1 connection only while generating frames with focus on; frame generation thread at display priority (−8) with focus on; source checks run when no video plays |
 | Missed refreshes | percentage of the last second's refreshes; shown only while frame generation works |
-| Update check | version.json and the APK come from this repository; version.json's Version equals this build's (906), above the official 901 |
+| Update check | version.json and the APK come from this repository; version.json's Version equals this build's (907), above the official 901 |
 | FPS display status | follows the current video only; keeps the skip reason when the player gets its surface back; clears when the player lets go of the surface; off by default |
 
 `test/shader_test.py` runs the shipped shaders on Mesa's software OpenGL ES 2 with test frames
@@ -417,7 +433,7 @@ failures are 5 methods the patches don't touch, which fail the same way in the o
 The engine, the menu logic, frame generation's timing, match frame rate's and 90/120 fps blending's
 mode choice, and the update addresses were tested on a desktop JVM, the shaders on a software GPU, and the patched APK was decompiled and
 type-checked. It hasn't been run on a device. The menu entries, the Queue button, the Frame
-generation setting, Match frame rate, the 90/120 Hz switch, the C-flix interface and the missing skin rows, the new name, icons and opening animation, the update prompt from this repository and the FPS box haven't been seen on screen yet, and frame
+generation setting, Match frame rate, the 90/120 Hz switch, the C-flix interface and the missing skin rows, the new name, icons and opening animation, the white Watch/Play buttons, smaller cards and red progress bar, the update prompt from this repository and the FPS box haven't been seen on screen yet, and frame
 generation's speed on a real TV GPU is unknown. The device check is there to grey out what a TV
 can't keep up with, and frame generation turns itself off if the GPU falls behind.
 

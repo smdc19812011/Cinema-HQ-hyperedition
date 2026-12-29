@@ -3,6 +3,8 @@ package com.chq.fix;
 import android.content.Context;
 import java.util.Collections;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import kotlin.jvm.functions.Function0;
 import kotlin.jvm.functions.Function1;
 
@@ -14,6 +16,17 @@ import kotlin.jvm.functions.Function1;
  * Settings.
  */
 public final class Look {
+    /** Compose colours (Color.value: ARGB in the top 32 bits). */
+    static final long WHITE = 0xFFFFFFFFL << 32;
+    static final long BLACK = 0xFF000000L << 32;
+
+    /** C-flix landscape cards (dp): 156 x 88 instead of 220 x 124, so about six fit across a TV row. */
+    static final float LANDSCAPE_W = 156f;
+    static final float LANDSCAPE_H = 88f;
+
+    /** Labels of the main play buttons (Watch, Play), which are drawn white with black text. */
+    static final Set<String> PRIMARY = ConcurrentHashMap.newKeySet();
+
     /** The built-in layout every screen uses (mc.c "cflix"). */
     static final String LAYOUT = "cflix";
 
@@ -49,5 +62,32 @@ public final class Look {
     /** Settings (ic.n0) Update skins at startup toggle (ic.s0.t): not drawn. */
     public static void hiddenToggle(String title, String subtitle, boolean on, Function1 onChange, c2.f icon,
                                     boolean enabled, b1.u composer, int changed, int defaults) {
+    }
+
+    /**
+     * The Watch / Play button on movie, show, episode and billboard pages (bc.a.b, the app's shared
+     * action button): remembers its label as a main button, then draws it as usual.
+     */
+    public static void primaryButton(String label, c2.f icon, Function0 onClick, p1.r modifier, boolean flag,
+                                     b1.u composer, int changed, int defaults) {
+        if (label != null) {
+            PRIMARY.add(label);
+        }
+        bc.a.b(label, icon, onClick, modifier, flag, composer, changed, defaults);
+    }
+
+    /** Shared action button (bc.a.b) background: white for the main play button, else unchanged. */
+    public static long buttonFill(long color, String label) {
+        return label != null && PRIMARY.contains(label) ? WHITE : color;
+    }
+
+    /** Shared action button (bc.l) label, icon and spinner colour: black on the white main button. */
+    public static long buttonInk(long color, String label) {
+        return label != null && PRIMARY.contains(label) ? BLACK : color;
+    }
+
+    /** C-flix default sizes (SkinMetrics): smaller landscape cards, everything else as built in. */
+    public static nc.j cflixMetrics(nc.j m) {
+        return new nc.j(m.a, m.b, m.c, m.d, m.e, LANDSCAPE_W, LANDSCAPE_H, m.h, m.i, m.j, m.k);
     }
 }

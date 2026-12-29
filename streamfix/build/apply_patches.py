@@ -325,7 +325,6 @@ def history_clear(s):
 
 
 FAV_BUTTON = "Lbc/a;->b(Ljava/lang/String;Lc2/f;Lkotlin/jvm/functions/Function0;Lp1/r;ZLb1/u;II)V"
-FAV_HEART = "Lsb/x;->F(ZLkotlin/jvm/functions/Function0;Lp1/r;Ljava/lang/String;Ljava/lang/String;Lb1/u;II)V"
 
 
 def _queue_after(s, target, helper):
@@ -347,10 +346,6 @@ def _queue_after(s, target, helper):
 
 def queue_button(s):
     return _queue_after(s, FAV_BUTTON, "queueAfterButton")
-
-
-def queue_heart(s):
-    return _queue_after(s, FAV_HEART, "queueAfterHeart")
 
 
 FG = "Lcom/chq/fix/FrameGen;"
@@ -553,6 +548,73 @@ def brand_consent(s):
     return s.replace(old, '"%s uses a small portion' % APP_NAME)
 
 
+# ---- Netflix-style touches (v7.0) ----------------------------------------------------------
+
+ACTION_BUTTON = "Lbc/a;->b(Ljava/lang/String;Lc2/f;Lkotlin/jvm/functions/Function0;Lp1/r;ZLb1/u;II)V"
+WATCH_LABELS = ("0x7f120031", "0x7f12002a")  # action_watch, action_play
+
+
+def brand_nav(s):
+    """C-flix top bar (a.a.b): the red brand text."""
+    old = '    const-string v8, "CINEMA HQ"\n'
+    assert s.count(old) == 1
+    return s.replace(old, '    const-string v8, "MEDIA HQ"\n')
+
+
+def primary_watch(s):
+    """The action button right after the Watch / Play label goes through Look.primaryButton, which
+    marks it as the page's main button (drawn white)."""
+    m = re.search(r"    const v\d+, (?:%s)\n" % "|".join(WATCH_LABELS), s)
+    assert m and len(re.findall(r"    const v\d+, (?:%s)\n" % "|".join(WATCH_LABELS), s)) == 1
+    j = s.index(ACTION_BUTTON, m.end())
+    assert j - m.end() < 20000
+    return s[:j] + LOOK + "->primaryButton" + ACTION_BUTTON[len("Lbc/a;->b"):] + s[j + len(ACTION_BUTTON):]
+
+
+def primary_fill(s):
+    """bc.a.b: the button's background colour (palette field c) passes through Look.buttonFill with
+    the label (v1)."""
+    get = "    iget-wide v7, v7, Lmc/d;->c:J\n"
+    assert s.count(get) == 1
+    i = s.index(get) + len(get)
+    assert "move-object/from16 v1, p0" in s[:i]
+    return s[:i] + "\n    invoke-static {v7, v8, v1}, " + LOOK + "->buttonFill(JLjava/lang/String;)J\n\n" \
+        "    move-result-wide v7\n" + s[i:]
+
+
+def primary_ink(s):
+    """bc.l case 0 (the shared button's content): spinner, icon and label colours (palette field l)
+    pass through Look.buttonInk with the label (v43)."""
+    a = s.index("    :pswitch_6\n")
+    b = s.index(".end method", a)
+    block = s[a:b]
+    ink = "    invoke-static {%s}, " + LOOK + "->buttonInk(JLjava/lang/String;)J\n\n    move-result-wide %s\n"
+    wide = "    iget-wide v1, v1, Lmc/d;->l:J\n"  # spinner, then label text
+    icon = "    iget-wide v4, v0, Lmc/d;->l:J\n"
+    assert block.count(wide) == 2 and block.count(icon) == 1 and "check-cast v43, Ljava/lang/String;" in block
+    block = block.replace(wide, wide + "\n    move-object/from16 v3, v43\n\n" + ink % ("v1, v2, v3", "v1"))
+    block = block.replace(icon, icon + "\n    move-object/from16 v0, v43\n\n" + ink % ("v4, v5, v0", "v4"))
+    return s[:a] + block + s[b:]
+
+
+def cflix_metrics(s):
+    """Per-layout default sizes (android.support.v4.media.session.b.k): the C-flix branch goes
+    through Look.cflixMetrics."""
+    old = "    invoke-direct/range {v0 .. v11}, Lnc/j;-><init>(FFFFFFFFFFF)V\n"
+    assert s.count(old) == 1
+    return s.replace(old, old + "\n    invoke-static {v0}, " + LOOK + "->cflixMetrics(Lnc/j;)Lnc/j;\n\n"
+                     "    move-result-object v0\n")
+
+
+def player_red_progress(s):
+    """Player seek bar (ec.n0): the played part is the red accent all the time, not only while the
+    bar has focus (it was dark grey otherwise)."""
+    old = "    :cond_2\n    sget-wide v3, Lw1/u;->c:J\n"
+    assert s.count(old) == 1 and s.count("iget-wide v3, v3, Lmc/d;->f:J") == 1
+    return s.replace(old, "    :cond_2\n    invoke-static {}, Lmc/b;->k()Lmc/d;\n\n    move-result-object v3\n\n"
+                     "    iget-wide v3, v3, Lmc/d;->f:J\n")
+
+
 def main():
     root = sys.argv[1]
     for rel in ("ec/k1.smali", "ec/e1.smali", "ec/a1.smali"):
@@ -581,7 +643,6 @@ def main():
     edit(root, "ac/l0.smali", history_clear)
     for rel in ("bc/d.smali", "ac/j.smali", "ac/a0.smali"):
         edit(root, rel, queue_button)
-    edit(root, "bc/c.smali", queue_heart)
     edit(root, "d6/g0.smali", framegen_output)
     edit(root, "v6/v.smali", framegen_early_release)
     edit(root, "ic/d0.smali", framegen_settings)
@@ -594,6 +655,13 @@ def main():
     edit(root, "ic/n0.smali", look_settings_rows)
     edit(root, "sb/x.smali", brand_title)
     edit(root, "bb/d.smali", brand_consent)
+    edit(root, "a/a.smali", brand_nav)
+    for rel in ("bc/d.smali", "kc/e.smali", "ic/p0.smali", "ic/m0.smali", "ac/k.smali", "yb/e.smali"):
+        edit(root, rel, primary_watch)
+    edit(root, "bc/a.smali", primary_fill)
+    edit(root, "bc/l.smali", primary_ink)
+    edit(root, "android/support/v4/media/session/b.smali", cflix_metrics)
+    edit(root, "ec/n0.smali", player_red_progress)
     brand_files(root)
     brand_strings(root)
 

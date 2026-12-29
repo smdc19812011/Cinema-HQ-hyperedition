@@ -56,7 +56,8 @@ def wordmark(fonts, cap, bar=True):
     gap = round(cap * 0.30)
     bar_h, bar_gap = (max(2, round(cap * 0.07)), round(cap * 0.16)) if bar else (0, 0)
     w = a.width + gap + b.width
-    im = Image.new("RGBA", (w, cap + bar_gap + bar_h), (0, 0, 0, 0))
+    below = max(a.height + a.info["top"], b.height + b.info["top"], 0)  # Q's tail under the baseline
+    im = Image.new("RGBA", (w, cap + max(bar_gap + bar_h, below)), (0, 0, 0, 0))
     im.alpha_composite(a, (0, cap + a.info["top"]))
     im.alpha_composite(b, (a.width + gap, cap + b.info["top"]))
     if bar:
@@ -199,103 +200,142 @@ def ease_in(t):
     return t * t * t
 
 
+def mosaic_wall(W, H, seed=7):
+    """A wall of small made-up 'film stills' (sky/ground gradients, glows, silhouettes), dimmed."""
+    import random
+    rnd = random.Random(seed)
+    wall = Image.new("RGB", (W, H), (6, 6, 10))
+    tones = [((40, 60, 90), (15, 20, 30)), ((90, 70, 50), (30, 20, 15)), ((30, 80, 70), (10, 25, 20)),
+             ((100, 40, 60), (25, 10, 20)), ((70, 70, 80), (20, 20, 25)), ((120, 90, 40), (35, 25, 10)),
+             ((40, 40, 110), (10, 10, 35)), ((80, 30, 30), (20, 8, 8))]
+    y = 0
+    while y < H:
+        th = rnd.choice((96, 110, 124, 140))
+        x = -rnd.randint(0, 60)
+        while x < W:
+            tw = int(th * rnd.choice((1.5, 1.78, 1.78, 2.0, 2.35)))
+            top, bot = rnd.choice(tones)
+            tile = Image.new("RGB", (tw, th))
+            d = ImageDraw.Draw(tile)
+            horizon = rnd.randint(th // 3, th * 3 // 4)
+            for yy in range(th):
+                t = yy / th
+                c = tuple(int(top[k] * (1 - t) + bot[k] * t) for k in range(3))
+                d.line([(0, yy), (tw, yy)], fill=c)
+            d.rectangle([0, horizon, tw, th], fill=tuple(v // 2 for v in bot))
+            for _ in range(rnd.randint(1, 3)):  # lights / faces / shapes
+                r = rnd.randint(th // 12, th // 4)
+                cx, cy = rnd.randint(0, tw), rnd.randint(0, th)
+                col = tuple(min(255, v + rnd.randint(40, 120)) for v in top)
+                d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=col)
+            for _ in range(rnd.randint(0, 2)):  # figures
+                fx, fw = rnd.randint(0, tw), rnd.randint(th // 8, th // 4)
+                d.rectangle([fx, horizon - rnd.randint(th // 4, th // 2), fx + fw, th], fill=(8, 8, 10))
+            tile = tile.filter(ImageFilter.GaussianBlur(2.0))
+            wall.paste(tile, (x, y))
+            x += tw + 4
+        y += th + 4
+    return wall
+
+
 def video(fonts, out, ffmpeg="ffmpeg"):
-    """3.5 s, 1920x1080, 60 fps: a red light sweep, MEDIA HQ letters rise in one by one over a red
-    glow, the red bar draws out from the centre, a shine passes, then it pushes in and fades to black."""
+    """3.5 s, 1920x1080, 60 fps: a dim, drifting wall of film-still tiles; MEDIA HQ arrives in
+    glitch tears with colour-split stripes inside white-outlined letters, holds with the stripes
+    flickering (one burst mid-way), then glitches out to black."""
+    import numpy as np
+    import random
     W, H, FPS, N = 1920, 1080, 60, 210
-    cap = 210
-    heavy, thin = fonts.font(True, cap_size(fonts, True, cap)), fonts.font(False, cap_size(fonts, False, cap))
-    letters = [(c, ink(c, heavy)) for c in "MEDIA"] + [(" ", None)] + [(c, ink(c, thin)) for c in "HQ"]
-    track = round(cap * 0.045)
-    gap = round(cap * 0.30)
-    xs, x = [], 0
-    for c, im in letters:
-        if im is None:
-            x += gap - track
-            xs.append(None)
-            continue
-        xs.append(x)
-        x += im.width + track
-    total_w = x - track
-    bar_gap, bar_h = round(cap * 0.16), round(cap * 0.065)
-    mark_h = cap + bar_gap + bar_h
-    pad = 220  # room for glow and the rise
-    MW, MH = total_w + 2 * pad, mark_h + 2 * pad
-    ox, oy = pad, pad
+    rnd = random.Random(11)
+    wall = mosaic_wall(W + 240, H + 140)
+    wall_np = np.asarray(wall).astype(np.float32)
 
-    def mark_frame(t):
-        im = Image.new("RGBA", (MW, MH), (0, 0, 0, 0))
-        k = 0
-        for (c, li), lx in zip(letters, xs):
-            if li is None:
-                continue
-            start = 0.35 + 0.065 * k
-            p = ease_out((t - start) / 0.45)
-            k += 1
-            if p <= 0:
-                continue
-            a = li.copy()
-            a.putalpha(a.getchannel("A").point(lambda v, p=p: int(v * p)))
-            im.alpha_composite(a, (ox + lx, oy + cap + li.info["top"] + round(36 * (1 - p))))
-        bp = ease_out((t - 0.95) / 0.55)
-        if bp > 0:
-            bw = round(total_w * bp)
-            x0 = ox + (total_w - bw) // 2
-            ImageDraw.Draw(im).rectangle([x0, oy + cap + bar_gap, x0 + max(bw, 1) - 1, oy + cap + bar_gap + bar_h - 1],
-                                         fill=RED + (255,))
-        # shine: a soft diagonal white band crossing the letters
-        st = (t - 1.6) / 0.7
-        if 0 < st < 1:
-            band = Image.new("L", (MW, MH), 0)
-            bd = ImageDraw.Draw(band)
-            cx = ox - 200 + (total_w + 400) * st
-            bd.polygon([(cx - 60, 0), (cx + 20, 0), (cx - 160, MH), (cx - 240, MH)], fill=150)
-            band = band.filter(ImageFilter.GaussianBlur(25))
-            letters_a = im.getchannel("A")
-            shine = Image.new("RGBA", (MW, MH), (255, 255, 255, 0))
-            shine.putalpha(ImageChops.multiply(band, letters_a))
-            base = im.copy()
-            im = Image.alpha_composite(base, shine)
-        return im
+    cap = 300
+    mark = wordmark(fonts, cap, bar=False)
+    pad = 60
+    MW, MH = mark.width + 2 * pad, mark.height + 2 * pad
+    alpha = Image.new("L", (MW, MH), 0)
+    alpha.paste(mark.getchannel("A"), (pad, pad))
+    outline = alpha.filter(ImageFilter.MaxFilter(11))
+    a_np = np.asarray(alpha).astype(np.float32) / 255
+    o_np = np.asarray(outline).astype(np.float32) / 255
+    shadow_np = np.asarray(outline.filter(ImageFilter.GaussianBlur(14))).astype(np.float32) / 255
+    stripes_pal = np.array([(214, 52, 214), (94, 224, 230), (242, 215, 74), (255, 255, 255), (40, 20, 60),
+                            (229, 9, 20), (160, 60, 220), (255, 140, 200)], np.float32)
+    x0, y0 = (W - MW) // 2, (H - MH) // 2 - 20
 
-    def glow_of(mark, strength):
-        a = mark.getchannel("A").filter(ImageFilter.GaussianBlur(48))
-        g = Image.new("RGBA", mark.size, RED + (0,))
-        g.putalpha(a.point(lambda v: int(min(255, v * 1.6 * strength))))
+    def stripes(n):
+        r = random.Random(n // 3)  # change every 3 frames
+        col = np.zeros((MH, 3), np.float32)
+        yy = 0
+        while yy < MH:
+            h = r.randint(4, 26)
+            col[yy:yy + h] = stripes_pal[r.randrange(len(stripes_pal))]
+            yy += h
+        img = np.repeat(col[:, None, :], MW, axis=1)
+        for _ in range(6):  # short horizontal blocks of a different colour
+            by, bx = r.randrange(MH), r.randrange(MW)
+            img[by:by + r.randint(3, 14), bx:bx + r.randint(40, 260)] = stripes_pal[r.randrange(len(stripes_pal))]
+        return img
+
+    def glitch_amount(t):
+        g = 0.0
+        if t < 1.15:
+            g = max(g, 1 - (t - 0.35) / 0.8) if t > 0.35 else 0.0
+        if 1.95 < t < 2.15:
+            g = max(g, 0.55)
+        if t > 2.75:
+            g = max(g, min(1.0, (t - 2.75) / 0.5))
         return g
 
+    proc = None
     os.makedirs(os.path.join(out, "raw"), exist_ok=True)
     proc = subprocess.Popen([ffmpeg, "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "%dx%d" % (W, H),
-                             "-r", str(FPS), "-i", "-", "-c:v", "libx264", "-preset", "slow", "-crf", "16",
+                             "-r", str(FPS), "-i", "-", "-c:v", "libx264", "-preset", "slow", "-crf", "20",
                              "-pix_fmt", "yuv420p", "-profile:v", "high", "-movflags", "+faststart",
                              os.path.join(out, "raw", "splash.mp4")], stdin=subprocess.PIPE)
+    yy, xx = np.mgrid[0:H, 0:W]
+    vignette = np.clip(1.25 - (((xx - W / 2) / (W * 0.62)) ** 2 + ((yy - H / 2) / (H * 0.58)) ** 2), 0, 1)
+    vignette = vignette.astype(np.float32)[..., None]
     for n in range(N):
         t = n / FPS
-        frame = Image.new("RGBA", (W, H), (0, 0, 0, 255))
-        # opening light sweep along a diagonal, echoing the old animation's slanted panels
-        sp = (t - 0.0) / 0.9
-        if 0 < sp < 1:
-            beam = Image.new("L", (W, H), 0)
-            bd = ImageDraw.Draw(beam)
-            cx = -500 + (W + 1000) * ease_out(sp)
-            bd.polygon([(cx, 0), (cx + 140, 0), (cx - 340, H), (cx - 480, H)], fill=255)
-            beam = beam.filter(ImageFilter.GaussianBlur(70))
-            fade = math.sin(math.pi * sp) * 0.55
-            layer = Image.new("RGBA", (W, H), RED + (0,))
-            layer.putalpha(beam.point(lambda v: int(v * fade)))
-            frame.alpha_composite(layer)
-        if t < 3.45:
-            mark = mark_frame(t)
-            gs = ease_out((t - 0.5) / 0.6) * (1 - 0.55 * ease_out((t - 1.2) / 0.8))
-            out_p = ease_in((t - 2.6) / 0.85)
-            scale = 1.0 + 0.03 * min(max((t - 1.2) / 1.4, 0), 1) + 0.45 * out_p
-            layer = Image.alpha_composite(glow_of(mark, gs + 0.6 * out_p), mark)
-            if out_p > 0:
-                layer.putalpha(layer.getchannel("A").point(lambda v: int(v * (1 - out_p))))
-            sw, sh = round(MW * scale), round(MH * scale)
-            layer = layer.resize((sw, sh), Image.BICUBIC)
-            frame.alpha_composite(layer, ((W - sw) // 2, (H - sh) // 2 - round(10 * scale)))
-        proc.stdin.write(frame.convert("RGB").tobytes())
+        # background: drifting wall, fades in, dims under the logo, fades out at the end
+        dx, dy = int(40 + 120 * t / 3.5), int(30 + 40 * t / 3.5)
+        bg = wall_np[dy:dy + H, dx:dx + W]
+        level = 0.36 * ease_out(t / 0.5) * (1 - ease_in((t - 2.9) / 0.55))
+        frame = bg * level * vignette
+        g = glitch_amount(t)
+        appear = ease_out((t - 0.35) / 0.5) * (1 - ease_in((t - 3.05) / 0.4))
+        if appear > 0:
+            fill = stripes(n)
+            letter = a_np[..., None]
+            ring = np.clip(o_np - a_np, 0, 1)[..., None]
+            layer = fill * letter + 255 * ring
+            lay_a = np.clip(o_np, 0, 1)[..., None] * appear
+            # glitch: tear horizontal slices sideways, split colour channels
+            if g > 0:
+                rr = random.Random(n * 7919)
+                layer = layer.copy()
+                lay_a = lay_a.copy()
+                for _ in range(int(3 + 14 * g)):
+                    sy, sh = rr.randrange(MH), rr.randint(4, int(10 + 50 * g))
+                    shift = int(rr.uniform(-1, 1) * 160 * g)
+                    layer[sy:sy + sh] = np.roll(layer[sy:sy + sh], shift, axis=1)
+                    lay_a[sy:sy + sh] = np.roll(lay_a[sy:sy + sh], shift, axis=1)
+                split = int(18 * g)
+                if split:
+                    layer[..., 0] = np.roll(layer[..., 0], split, axis=1)
+                    layer[..., 2] = np.roll(layer[..., 2], -split, axis=1)
+            region = frame[y0:y0 + MH, x0:x0 + MW]
+            sh_a = shadow_np[..., None] * 0.75 * appear
+            region *= (1 - sh_a)
+            region[:] = region * (1 - lay_a) + layer * lay_a
+        # thin scan-line flicker over everything while glitching
+        if g > 0.2:
+            rr = random.Random(n)
+            for _ in range(int(4 * g)):
+                ly = rr.randrange(H)
+                frame[ly:ly + 2] = np.clip(frame[ly:ly + 2] + 90 * g, 0, 255)
+        proc.stdin.write(np.clip(frame, 0, 255).astype(np.uint8).tobytes())
     proc.stdin.close()
     if proc.wait() != 0:
         raise SystemExit("ffmpeg failed")
