@@ -465,6 +465,94 @@ def look_settings_rows(s):
     return s[:a] + block + s[b:]
 
 
+# ---- Media-HQ name and artwork -------------------------------------------------------------
+
+BRAND = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "brand", "res")
+APP_NAME = "Media-HQ"
+
+# Artwork (drawn by brand/make_brand.py) -> the obfuscated file it replaces in the official v9.1
+# APK, with the first 12 hex digits of that file's md5 so a different APK fails loudly.
+BRAND_FILES = [
+    ("raw/splash.mp4", "cl.mp4", "ae6ab2ec7484"),  # opening animation (MainActivity's VideoView)
+    ("drawable/splashlogo.png", "Ao.png", "f70c6c953ea1"),
+    ("drawable/splashlogo_xmas.png", "6b.png", "bfe44dbbf551"),
+    ("drawable/tv_banner.png", "gU.png", "dd6c9a11b289"),
+    ("drawable/tv_banner_trans.png", "1w.png", "e72bdc339359"),
+    ("drawable/tv_banner_trans_xmas.png", "6s.png", "c626384fb634"),
+    ("drawable/tv_banner_xmas.png", "tG.png", "a4327c4c914a"),
+    ("mipmap-mdpi/ic_banner.png", "Zc.png", "ea510279f9b2"),
+    ("mipmap-hdpi/ic_banner.png", "rb.png", "50c0494b35f3"),
+    ("mipmap-xhdpi/ic_banner.png", "aC.png", "271a56d15694"),
+    ("mipmap-xxhdpi/ic_banner.png", "A4.png", "2c99ea678fb3"),
+    ("mipmap-xxxhdpi/ic_banner.png", "dh.png", "33834f1d97df"),
+    ("mipmap-mdpi/ic_launcher.png", "9w.png", "c090c54e7508"),
+    ("mipmap-hdpi/ic_launcher.png", "yn.png", "d83b69c50af5"),
+    ("mipmap-xhdpi/ic_launcher.png", "FS.png", "036be5ede3fa"),
+    ("mipmap-xxhdpi/ic_launcher.png", "RJ.png", "cc031e57633e"),
+    ("mipmap-xxxhdpi/ic_launcher.png", "o-.png", "de310f67282c"),
+    ("mipmap-mdpi/ic_launcher_round.png", "zR.png", "70019aa6c2b1"),
+    ("mipmap-hdpi/ic_launcher_round.png", "8c.png", "8deb329c7c10"),
+    ("mipmap-xhdpi/ic_launcher_round.png", "wb.png", "6229f9879162"),
+    ("mipmap-xxhdpi/ic_launcher_round.png", "fO.png", "bbdc5ca432d6"),
+    # xxxhdpi round icon and favicon are the same picture, stored twice
+    ("mipmap-xxxhdpi/ic_launcher_round.png", "Gc.png", "10700f8dedc5"),
+    ("mipmap-xxxhdpi/favicon.png", "ha.png", "10700f8dedc5"),
+]
+# drawable/favicon (notification icon) is a vector of the old logo; its table entry is pointed at
+# a PNG instead (Android picks the loader by file extension).
+FAVICON_XML, FAVICON_PNG = "res/R0.xml", "res/mhq_favicon.png"
+
+
+def _md5(path):
+    import hashlib
+    return hashlib.md5(open(path, "rb").read()).hexdigest()
+
+
+def brand_files(root):
+    import shutil
+    for src, dst, md5 in BRAND_FILES:
+        target = os.path.join(root, "res", dst)
+        assert _md5(target).startswith(md5), "unexpected file at res/" + dst
+        shutil.copyfile(os.path.join(BRAND, src), target)
+    assert _md5(os.path.join(root, FAVICON_XML)).startswith("278246fc7e8b")
+    os.remove(os.path.join(root, FAVICON_XML))
+    shutil.copyfile(os.path.join(BRAND, "drawable/favicon.png"), os.path.join(root, FAVICON_PNG))
+    print("patched artwork (%d files)" % (len(BRAND_FILES) + 1))
+
+
+def brand_name(s):
+    """Every shown "CinemaHQ" / "Cinema HQ" (all languages) becomes Media-HQ. Lower-case
+    cinemahq (the cinemahq.app account site, Firebase ids) is an address, not the name, and stays."""
+    return re.sub(r"Cinema ?HQ", APP_NAME, s)
+
+
+def brand_strings(root):
+    import arsc_strings
+    path = os.path.join(root, "resources.arsc")
+    data = open(path, "rb").read()
+    _, _, strings, _ = arsc_strings.parse(data)
+    assert strings.count("CinemaHQ") == 1 and strings.count(FAVICON_XML) == 1 and FAVICON_PNG not in strings
+    new = [FAVICON_PNG if s == FAVICON_XML else brand_name(s) for s in strings]
+    changed = sum(a != b for a, b in zip(strings, new))
+    assert changed > 250, changed
+    open(path, "wb").write(arsc_strings.rebuild(data, new))
+    print("patched resources.arsc (%d strings)" % changed)
+
+
+def brand_title(s):
+    """The C-flix top bar title text (sb.x), drawn in code rather than from strings."""
+    old = '    const-string v5, "CinemaHQ"\n'
+    assert s.count(old) == 1
+    return s.replace(old, '    const-string v5, "%s"\n' % APP_NAME)
+
+
+def brand_consent(s):
+    """bb.d records the consent text the user agreed to; keep it the same as the shown text."""
+    old = '"Cinema HQ uses a small portion'
+    assert s.count(old) == 1
+    return s.replace(old, '"%s uses a small portion' % APP_NAME)
+
+
 def main():
     root = sys.argv[1]
     for rel in ("ec/k1.smali", "ec/e1.smali", "ec/a1.smali"):
@@ -504,6 +592,10 @@ def main():
     for rel in ("bb/t.smali", "lb/h.smali", "ic/s0.smali"):
         edit(root, rel, look_no_installed_skins)
     edit(root, "ic/n0.smali", look_settings_rows)
+    edit(root, "sb/x.smali", brand_title)
+    edit(root, "bb/d.smali", brand_consent)
+    brand_files(root)
+    brand_strings(root)
 
 
 if __name__ == "__main__":

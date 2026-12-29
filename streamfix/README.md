@@ -1,16 +1,17 @@
-# Cinema HQ v9.1 — streamfix build
+# Media-HQ (Cinema HQ v9.1 streamfix build)
 
-An unofficial build of Cinema HQ v9.1 that fixes the stalls when you rewind, fast-forward, turn on
+An unofficial build of Cinema HQ v9.1, renamed **Media-HQ** in v6.9, that fixes the stalls when you rewind, fast-forward, turn on
 captions or change audio language. v5 also adds **Media Queue** and **Continue Watching** to the
 main menu, and v6 adds optional **frame generation** to play 24/25/30 fps video at 50/60 fps,
 **match frame rate** to switch the TV to each video's frame rate, and an on-screen FPS display.
 v6.5 adds **frame blending at 90 fps** and points the app's update check at this repository, and
 v6.6 adds **playback focus** to leave more of the device to the video, and v6.7 adds **frame
 blending at 120 fps** for TVs with a 120 Hz mode. v6.8 removes skins and makes the app's built-in
-**Netflix-style interface** the only look. It's for personal use: it isn't from or endorsed by Inside4ndroid, and it's signed with
+**Netflix-style interface** the only look, and v6.9 renames the app **Media-HQ** with a new
+opening animation, icons and TV banner. It's for personal use: it isn't from or endorsed by Inside4ndroid, and it's signed with
 a different key from the official app.
 
-**[`CinemaHQ-v9.1-streamfix.apk`](CinemaHQ-v9.1-streamfix.apk)** (v6.8, update version 905)
+**[`CinemaHQ-v9.1-streamfix.apk`](CinemaHQ-v9.1-streamfix.apk)** (v6.9, update version 906)
 
 ## Why playback stalled
 
@@ -180,6 +181,24 @@ a different key from the official app.
   switched.
 - Updating re-runs the device check once, so it can look for a 90 Hz mode.
 
+**Renamed to Media-HQ** (v6.9):
+
+- The launcher, the TV home screen, the app's title bar and every message that said "CinemaHQ" or
+  "Cinema HQ" now say **Media-HQ**, in all of the app's languages (282 strings).
+- New **opening animation** (3.5 s, 1080p, 60 fps like the old one): a red light sweep, the
+  MEDIA HQ letters rising in one by one over a red glow, a red bar drawing out underneath, a shine,
+  then a push-in fade to black.
+- New launcher icons (MHQ), Android TV banner and splash logo in the old logo's style (heavy
+  MEDIA, thin HQ) with the C-flix red, including the Christmas versions and the notification icon.
+- What stays: the `cinemahq.app` account site (sign-in, Cloud Sync) is the real address, so
+  messages that mention it still say cinemahq.app. The package name stays `com.app.mlounge` so
+  this installs over earlier builds and keeps your settings, and internal names (download folder
+  `Downloads/CinemaHQ`, database, player user agent) stay so downloads, history and sources keep
+  working. The APK file keeps its name, because earlier builds look for that file when updating.
+- The artwork is drawn by `brand/make_brand.py` (fonts: Anton and Oswald, SIL Open Font License)
+  into `brand/res/`; `build/apply_patches.py` copies it over the matching files in the APK and
+  rewrites the string table with `build/arsc_strings.py`.
+
 **Netflix-style interface, skins removed** (v6.8):
 
 - The app always uses its built-in **C-flix** layout, which the app itself describes as a
@@ -225,9 +244,9 @@ a different key from the official app.
 - `version.json` holds `Version`, a whole number in the app's scheme (major × 100 + minor, so 902
   shows as v9.2), and `Changelog`, the text shown in the update prompt. The app offers the update
   when `Version` is higher than its own.
-- This build is 905 (v6.5 was 902, v6.6 903, v6.7 904, so all of them offer it as an update). Builds before v6.5 still check cinemahq.app; install one of these by hand once.
+- This build is 906 (v6.5 was 902, v6.6 903, v6.7 904, v6.8 905, so all of them offer it as an update). Builds before v6.5 still check cinemahq.app; install one of these by hand once.
 - To publish an update:
-  1. Raise `INSTALLED` in `src/com/chq/fix/Update.java` (to 906, say) and rebuild.
+  1. Raise `INSTALLED` in `src/com/chq/fix/Update.java` (to 907, say) and rebuild.
   2. Set `Version` in `version.json` to the same number and write the changelog.
   3. Commit the new APK and `version.json` together and push to `main`.
 
@@ -373,7 +392,7 @@ display mode choice, 90 and 120 fps blending, playback focus, the fixed interfac
 | Fixed interface | any saved skin (none, classic, Arctic, a custom one) becomes C-flix; installed skins never loaded or listed |
 | Playback focus | on by default; far buffer uses 1 connection only while generating frames with focus on; frame generation thread at display priority (−8) with focus on; source checks run when no video plays |
 | Missed refreshes | percentage of the last second's refreshes; shown only while frame generation works |
-| Update check | version.json and the APK come from this repository; version.json's Version equals this build's (905), above the official 901 |
+| Update check | version.json and the APK come from this repository; version.json's Version equals this build's (906), above the official 901 |
 | FPS display status | follows the current video only; keeps the skip reason when the player gets its surface back; clears when the player lets go of the surface; off by default |
 
 `test/shader_test.py` runs the shipped shaders on Mesa's software OpenGL ES 2 with test frames
@@ -398,9 +417,15 @@ failures are 5 methods the patches don't touch, which fail the same way in the o
 The engine, the menu logic, frame generation's timing, match frame rate's and 90/120 fps blending's
 mode choice, and the update addresses were tested on a desktop JVM, the shaders on a software GPU, and the patched APK was decompiled and
 type-checked. It hasn't been run on a device. The menu entries, the Queue button, the Frame
-generation setting, Match frame rate, the 90/120 Hz switch, the C-flix interface and the missing skin rows, the update prompt from this repository and the FPS box haven't been seen on screen yet, and frame
+generation setting, Match frame rate, the 90/120 Hz switch, the C-flix interface and the missing skin rows, the new name, icons and opening animation, the update prompt from this repository and the FPS box haven't been seen on screen yet, and frame
 generation's speed on a real TV GPU is unknown. The device check is there to grey out what a TV
 can't keep up with, and frame generation turns itself off if the GPU falls behind.
+
+`test/brand_test.py <official resources.arsc>` checks the rename: which strings change, which
+addresses stay, and that the string-table rewriter rewrites strings of any length and gives back the
+official table byte for byte when nothing changes. All 8 checks pass. The built APK's resources were
+also decoded again with apktool (no errors; app name Media-HQ; new video, icons and notification
+icon inside).
 
 ## Installing
 
