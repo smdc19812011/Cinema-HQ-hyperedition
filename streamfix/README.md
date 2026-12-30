@@ -10,10 +10,10 @@ blending at 120 fps** for TVs with a 120 Hz mode. v6.8 removes skins and makes t
 **Netflix-style interface** the only look, and v6.9 renames the app **Media-HQ** with a new
 opening animation, icons and TV banner. v7.0 makes the screens closer to Netflix (white Play
 buttons, smaller cards, red progress bar), v7.1 has a new cinematic opening, and v7.2 adds Trending, Most Popular and
-New Releases rows to the Movies page. It's for personal use: it isn't from or endorsed by Inside4ndroid, and it's signed with
+New Releases rows to the Movies page. v7.5 removes the bandwidth-sharing SDKs. It's for personal use: it isn't from or endorsed by Inside4ndroid, and it's signed with
 a different key from the official app.
 
-**[`CinemaHQ-v9.1-streamfix.apk`](CinemaHQ-v9.1-streamfix.apk)** (v7.4, update version 911)
+**[`CinemaHQ-v9.1-streamfix.apk`](CinemaHQ-v9.1-streamfix.apk)** (v7.5, update version 912)
 
 ## Why playback stalled
 
@@ -183,6 +183,22 @@ a different key from the official app.
   switched.
 - Updating re-runs the device check once, so it can look for a 90 Hz mode.
 
+**Bandwidth-sharing SDKs removed** (v7.5). The official app carries SDKs that use your internet connection
+to earn its developer money, and builds up to v7.4 kept them:
+
+- **EarnFM** (`com.fleet`) was started every time the app opened and when the device booted, and its consent
+  was recorded as "grant" without checking the popup's answer. No setting turned it off.
+- **Hopmn** (`io.hopmonsdk`) started once you pressed the popup's only button, Okay. It also started a third
+  one, **IMSDK** (`com.imsdk`).
+
+`build/no_sharing.py` takes out their classes and server addresses, the native library `libhopmn.so`, their
+background service and network receiver, the app's start-at-boot receiver (all it did was start them), the
+special-use foreground permission, the "Help Keep Media-HQ Free" popup and Settings' Resource Sharing section.
+The build stops if anything still refers to them. Builds up to v7.4 also left an hourly background job behind
+for IMSDK, which survives an update; the app cancels it at launch (`Sharing.java`). Two small helper classes keep their old names
+(`com.imsdk.m`, `com.fleet.b`) because the rest of the app calls them; all they do is raise errors.
+Google's Firebase (messaging, analytics, crash reports) is a separate thing and is unchanged.
+
 **Movies page scrolls as one page** (v7.4). v7.2 and v7.3 left the rows squeezed into one row's height
 with empty space below, and the old "Movies" heading over "Trending Now". Both versions patched the page
 frame used by skin layouts (`sb.x.e`), but since v6.8 no skin layout is installed, so the Movies page never
@@ -285,9 +301,9 @@ line, which flares and shrinks to a point. 3.5 s at 1080p60, about 0.85 MB.
 - `version.json` holds `Version`, a whole number in the app's scheme (major × 100 + minor, so 902
   shows as v9.2), and `Changelog`, the text shown in the update prompt. The app offers the update
   when `Version` is higher than its own.
-- This build is 911 (v6.5 was 902 ... v7.3 910, so all of them offer it as an update). Builds before v6.5 still check cinemahq.app; install one of these by hand once.
+- This build is 912 (v6.5 was 902 ... v7.4 911, so all of them offer it as an update). Builds before v6.5 still check cinemahq.app; install one of these by hand once.
 - To publish an update:
-  1. Raise `INSTALLED` in `src/com/chq/fix/Update.java` (to 912, say) and rebuild.
+  1. Raise `INSTALLED` in `src/com/chq/fix/Update.java` (to 913, say) and rebuild.
   2. Set `Version` in `version.json` to the same number and write the changelog.
   3. Commit the new APK and `version.json` together and push to `main`.
 
@@ -442,7 +458,7 @@ display mode choice, 90 and 120 fps blending, playback focus, the fixed interfac
 | Fixed interface | any saved skin (none, classic, Arctic, a custom one) becomes C-flix; installed skins never loaded or listed |
 | Playback focus | on by default; far buffer uses 1 connection only while generating frames with focus on; frame generation thread at display priority (−8) with focus on; source checks run when no video plays |
 | Missed refreshes | percentage of the last second's refreshes; shown only while frame generation works |
-| Update check | version.json and the APK come from this repository; version.json's Version equals this build's (911), above the official 901 |
+| Update check | version.json and the APK come from this repository; version.json's Version equals this build's (912), above the official 901 |
 | FPS display status | follows the current video only; keeps the skip reason when the player gets its surface back; clears when the player lets go of the surface; off by default |
 
 `test/shader_test.py` runs the shipped shaders on Mesa's software OpenGL ES 2 with test frames

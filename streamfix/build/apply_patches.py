@@ -9,6 +9,8 @@ import os
 import re
 import sys
 
+import no_sharing
+
 FACTORY = "Lcom/chq/fix/ParallelSourceFactory;"
 OKHTTP_FACTORY_INIT = "Lz5/b;-><init>(Lokhttp3/OkHttpClient;)V"
 
@@ -541,13 +543,6 @@ def brand_title(s):
     return s.replace(old, '    const-string v5, "%s"\n' % APP_NAME)
 
 
-def brand_consent(s):
-    """bb.d records the consent text the user agreed to; keep it the same as the shown text."""
-    old = '"Cinema HQ uses a small portion'
-    assert s.count(old) == 1
-    return s.replace(old, '"%s uses a small portion' % APP_NAME)
-
-
 # ---- Netflix-style touches (v7.0) ----------------------------------------------------------
 
 ACTION_BUTTON = "Lbc/a;->b(Ljava/lang/String;Lc2/f;Lkotlin/jvm/functions/Function0;Lp1/r;ZLb1/u;II)V"
@@ -707,7 +702,6 @@ def main():
         edit(root, rel, look_no_installed_skins)
     edit(root, "ic/n0.smali", look_settings_rows)
     edit(root, "sb/x.smali", brand_title)
-    edit(root, "bb/d.smali", brand_consent)
     edit(root, "a/a.smali", brand_nav)
     for rel in ("bc/d.smali", "kc/e.smali", "ic/p0.smali", "ic/m0.smali", "ac/k.smali", "yb/e.smali"):
         edit(root, rel, primary_watch)
@@ -718,6 +712,7 @@ def main():
     edit(root, "bc/y.smali", movie_rows)
     edit(root, "bc/a.smali", movies_page)
     edit(root, "vd/g.smali", banner_play)
+    no_sharing.remove(root)
     brand_files(root)
     brand_strings(root)
 

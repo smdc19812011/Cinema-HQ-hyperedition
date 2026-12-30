@@ -59,6 +59,10 @@ public final class Look {
                                    b1.u composer, int changed, int defaults) {
     }
 
+    /** Settings (ic.d0) Resource Sharing section (ic.s0.s): not drawn, the sharing SDKs are gone. */
+    public static void hiddenSection(String title, boolean open, j1.o content, b1.u composer, int changed, int defaults) {
+    }
+
     /** Settings (ic.n0) Update skins at startup toggle (ic.s0.t): not drawn. */
     public static void hiddenToggle(String title, String subtitle, boolean on, Function1 onChange, c2.f icon,
                                     boolean enabled, b1.u composer, int changed, int defaults) {
