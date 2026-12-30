@@ -1,6 +1,5 @@
 package com.chq.fix;
 
-import android.content.res.Resources;
 import android.util.Log;
 
 import java.text.SimpleDateFormat;
@@ -18,9 +17,11 @@ import kotlin.coroutines.Continuation;
 import kotlin.coroutines.CoroutineContext;
 import kotlin.coroutines.EmptyCoroutineContext;
 import kotlin.coroutines.intrinsics.CoroutineSingletons;
+import android.os.Handler;
+import android.os.Looper;
+
 import kotlin.jvm.functions.Function0;
 import kotlin.jvm.functions.Function1;
-import kotlin.jvm.functions.Function2;
 
 import com.app.mlounge.data.remote.api.TmdbApi;
 import com.app.mlounge.data.remote.model.TmdbMovie;
@@ -31,10 +32,10 @@ import com.app.mlounge.data.remote.model.TmdbPagedResponse;
  * page's own (filterable) Movies row. The rows reuse the page's own row and card composables, so
  * cards look, focus and open exactly like the ones already there.
  *
- * The page normally has room for one row, so while the rows are on screen the page frame
- * (sb/x.e) is told to lift its one-row height cap and to hide its separate "Movies" caption (it
- * is drawn here instead); and once the rows are scrolled down past the first one the banner is
- * hidden, so about three rows fit on a TV. Scrolling back up brings the banner back.
+ * With no skin layout installed (always, since v6.8) the page is a plain column of banner, filters,
+ * caption and row. The whole column scrolls (page), so the banner moves off the top as you go
+ * down; and once the rows have loaded the column's own "Movies" caption is left out (caption),
+ * because the rows draw it above the Movies row instead.
  */
 public final class Rows {
     private Rows() {}
@@ -45,16 +46,14 @@ public final class Rows {
     static final int PAGES = 2;
     /** Days back that still count as a new release. */
     static final int NEW_DAYS = 60;
-    /** Scroll distance (dp) after which the banner is hidden: most of the first row has scrolled
-     *  away, so coming back up to the first row (and on to the filters) brings the banner back. */
-    static final float COLLAPSE_DP = 100f;
-    /** The frame's caption slot sits this far above its row slot (dp); the rows start there. */
-    static final float CAPTION_LIFT = 36f;
-    /** Gap between the frame's banner and its row slot when filters are shown (dp). */
-    static final float ROW_TOP = 92f;
-    static final float NO_CAP = 10000f;
+    /** Space under the last row (dp). */
+    static final float BOTTOM = 24f;
     static final long RETRY_MS = 60_000L;
+    /** The glide to the top: at most this many frames. */
+    static final int GLIDE_STEPS = 24;
+    static final long FRAME_MS = 16L;
 
+    static final int GROUP_CAPTION = 0x4d515229;
     static final int GROUP_PLAIN = 0x4d515230;
     static final int GROUP_ROWS = 0x4d515231;
     static final int GROUP_ROW = 0x4d515240;
@@ -83,19 +82,10 @@ public final class Rows {
 
     /** The three lists once loaded (List of List of TmdbMovie); null until then. */
     static volatile Cell data;
-    /** The scroll state (u.u1) of the rows while they are on screen; null when they're not. */
-    static volatile Cell active;
-    /** How far a scroll state is scrolled, in pixels. */
-    static java.util.function.ToIntFunction<Object> scrolled = s -> ((u.u1) s).a.g();
 
     static synchronized Cell data() {
         if (data == null) data = cell();
         return data;
-    }
-
-    static synchronized Cell activeCell() {
-        if (active == null) active = cell();
-        return active;
     }
 
     static volatile boolean loading;
@@ -103,74 +93,49 @@ public final class Rows {
 
     static final Function0 NO_MORE = () -> kotlin.Unit.INSTANCE;
 
-    // ---------------------------------------------------------------- page frame hooks (sb/x.e)
+    // ---------------------------------------------------------------- the page (bc/a.e)
 
-    /** The Movies page's layout (nc/a), as handed to the page frame; set by bc/a.e. */
-    static volatile Object moviesLayout;
-    /** Top of the row slot (dp, in the frame) as last laid out for the Movies page. */
-    static volatile float rowTop = Float.NaN;
-
-    /** bc/a.e: remembers which layout is the Movies page's, so the frame hooks act only there. */
-    public static nc.a moviesLayout(nc.a layout) {
-        moviesLayout = layout;
-        return layout;
+    /** The Movies page's column: its modifier plus vertical scrolling. */
+    public static p1.r page(p1.r modifier, b1.u c) {
+        u.u1 state = u.n.l(c);
+        scroll = state;
+        return u.n.m(modifier, state, true);
     }
 
-    /** Whether the frame being drawn is the Movies page with its rows loaded. */
-    static boolean on(Object layout) {
-        return layout != null && layout == moviesLayout && data().get() != null;
+    /** The Movies page's scroll state while it (or the last one shown) exists. */
+    static volatile u.u1 scroll;
+    static boolean playFocused;
+
+    /**
+     * Called as the banner's Play button draws. Focusing it with the remote only scrolls far enough to
+     * show the button, leaving the banner's title cut off, so glide the rest of the way to the top.
+     */
+    static void bannerPlay(boolean focused) {
+        boolean gained = focused && !playFocused;
+        playFocused = focused;
+        u.u1 state = scroll;
+        if (gained && state != null) glide(new Handler(Looper.getMainLooper()), state, GLIDE_STEPS);
     }
 
-    /** How far the banner's height moves the sections below it up when it's hidden. */
-    static float shift(nc.a layout) {
-        nc.c hero = layout == null ? null : layout.a;
-        if (hero != null) return hero.d;
-        try {
-            return mc.b.b().i;
-        } catch (Throwable t) {
-            return 220f;
-        }
+    static void glide(Handler h, u.u1 state, int steps) {
+        h.postDelayed(() -> {
+            int left = state.a.g();
+            if (!playFocused || left <= 0) return;
+            state.e(-(float) step(left, steps));
+            if (steps > 1) glide(h, state, steps - 1);
+        }, FRAME_MS);
     }
 
-    static Object active() {
-        return activeCell().get();
+    /** Pixels to move this frame: a quarter of what's left (easing out), all of it on the last one. */
+    static int step(int left, int steps) {
+        return steps <= 1 ? left : Math.min(left, Math.max(4, left / 4));
     }
 
-    static boolean collapsed() {
-        Object s = active();
-        return s != null && scrolled.applyAsInt(s) > COLLAPSE_DP * density();
-    }
-
-    static float density() {
-        try {
-            return Resources.getSystem().getDisplayMetrics().density;
-        } catch (Throwable t) {
-            return 2f;
-        }
-    }
-
-    /** Row slot: its one-row height cap lifted, and moved up when the banner is hidden. */
-    public static nc.c rowRect(nc.a layout, nc.c r) {
-        if (r == null || !on(layout)) return r;
-        float y = r.b - (collapsed() ? shift(layout) : 0f);
-        rowTop = y;
-        return new nc.c(r.a, y, r.c, NO_CAP);
-    }
-
-    /** Filter chips: moved up when the banner is hidden. */
-    public static nc.c filtersRect(nc.a layout, nc.c r) {
-        if (r == null || !on(layout) || !collapsed()) return r;
-        return new nc.c(r.a, r.b - shift(layout), r.c, r.d);
-    }
-
-    /** Whether the frame draws its banner. */
-    public static boolean hero(Function2 f, nc.a layout) {
-        return f != null && !(on(layout) && collapsed());
-    }
-
-    /** Whether the frame draws its caption ("Movies"); with the rows, they draw it themselves. */
-    public static boolean caption(Function2 f, nc.a layout) {
-        return f != null && !on(layout);
+    /** The page's own "Movies" caption: drawn only until the rows (which draw it) have loaded. */
+    public static void caption(j1.o caption, b1.u c, Object changed) {
+        c.a0(GROUP_CAPTION);
+        if (data().get() == null) ((kotlin.jvm.functions.Function2) (Object) caption).invoke(c, changed);
+        c.p(false);
     }
 
     // ---------------------------------------------------------------- the rows (bc/y, Movies)
@@ -190,18 +155,7 @@ public final class Rows {
             return;
         }
         c.a0(GROUP_ROWS);
-        u.u1 scroll = u.n.l(c);
-        Object mount = c.P();
-        if (mount == b1.p.a) {
-            mount = new Mount(scroll);
-            c.j0(mount);
-        }
-        float slot = Float.isNaN(rowTop) ? shift(null) + ROW_TOP : rowTop;
-        float top = slot - CAPTION_LIFT;
-        p1.r m = a0.c.o(p1.o.b, 0f, -CAPTION_LIFT);
-        m = m.d(a0.f2.c);
-        m = a0.c.u(m, 0f, 0f, 0f, top, 0);
-        m = u.n.m(m, scroll, true);
+        p1.r m = a0.c.u(a0.f2.a, 0f, 0f, 0f, BOTTOM, 0);
         column(m, c, () -> {
             for (int i = 0; i < rows.size() && i < TITLES.length; i++) {
                 List r = (List) rows.get(i);
@@ -237,29 +191,6 @@ public final class Rows {
         b1.k.r(c, m, o2.i.d);
         children.run();
         c.p(true);
-    }
-
-    /** Marks the rows as on screen while they're in the composition. */
-    static final class Mount implements b1.o2 {
-        final Object scroll;
-
-        Mount(Object scroll) {
-            this.scroll = scroll;
-        }
-
-        @Override
-        public void c() { // remembered
-            activeCell().set(scroll);
-        }
-
-        @Override
-        public void b() { // forgotten
-            if (activeCell().get() == scroll) activeCell().set(null);
-        }
-
-        @Override
-        public void a() { // abandoned
-        }
     }
 
     // ---------------------------------------------------------------- data

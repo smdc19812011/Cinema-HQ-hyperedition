@@ -34,10 +34,6 @@ public final class RowsTest {
         f.set(o, v);
     }
 
-    static nc.c rect(float x, float y, float w, float h) {
-        return new nc.c(x, y, w, h);
-    }
-
     static TmdbMovie movie(int id) throws Exception {
         TmdbMovie m = (TmdbMovie) blank(TmdbMovie.class);
         set(m, "id", id);
@@ -104,64 +100,28 @@ public final class RowsTest {
                 (proxy, m, a) -> { throw new java.io.IOException("offline"); });
         check("R7 nothing loaded gives no rows (page keeps its single row)", Rows.fetch(down) == null);
 
-        // R8-R12: the page frame hooks (plain stand-ins for Compose state; scroll states are Integers)
-        Rows.active = plain();
-        Rows.data = plain();
-        Rows.scrolled = o -> (Integer) o;
-        nc.c heroR = rect(0, 0, 960, 220), filt = rect(0, 222, 960, 46), row = rect(0, 312, 960, 132);
-        nc.a movies = (nc.a) blank(nc.a.class), other = (nc.a) blank(nc.a.class);
-        set(movies, "a", heroR);
-        Rows.moviesLayout(movies);
-        check("R8 rows not loaded yet: frame unchanged", Rows.rowRect(movies, row) == row
-                && Rows.filtersRect(movies, filt) == filt && Rows.caption(f(), movies) && Rows.hero(f(), movies)
-                && !Rows.caption(null, movies) && !Rows.hero(null, movies));
-        Rows.data.set(new ArrayList<>());
-        Object top = Integer.valueOf(0);
-        Rows.Mount mount = new Rows.Mount(top);
-        mount.c();
-        nc.c r = Rows.rowRect(movies, row);
-        check("R9 Movies with rows, at the top: cap lifted, caption hidden, banner kept",
-                Rows.active() == top && r.b == 312 && r.d == Rows.NO_CAP && r.c == 960 && Rows.rowTop == 312
-                        && !Rows.caption(f(), movies) && Rows.hero(f(), movies) && Rows.filtersRect(movies, filt) == filt);
-        check("R10 other pages untouched", Rows.rowRect(other, row) == row && Rows.caption(f(), other)
-                && Rows.filtersRect(other, filt) == filt && Rows.rowRect(null, row) == row);
-        Object down2 = Integer.valueOf(10_000);
-        Rows.active.set(down2);
-        nc.c r2 = Rows.rowRect(movies, row), f2 = Rows.filtersRect(movies, filt);
-        check("R11 scrolled down: banner hidden, filters and rows move up by its height",
-                !Rows.hero(f(), movies) && r2.b == 92 && r2.d == Rows.NO_CAP && f2.b == 2 && f2.d == 46
-                        && Rows.hero(f(), other));
-        Rows.active.set(Integer.valueOf(150)); // 75 dp at the test's density 2: still on the first row
-        check("R12 a little scroll keeps the banner", Rows.hero(f(), movies));
-        Rows.active.set(top);
-        mount.b();
-        new Rows.Mount(down2).b();
-        check("R13 leaving the page clears it; an old page leaving doesn't clear a newer one",
-                Rows.active() == null && Rows.hero(f(), movies));
-
-        // R14-R15: banner Play colours
+        // R8-R9: banner Play colours
         long grey = (0xDBL << 56) | (0x333333L << 32);
         long w = Look.bannerFill(grey);
-        check("R14 banner Play fill is white, keeping its alpha", (w >>> 56) == 0xDB && ((w >>> 32) & 0xFFFFFF) == 0xFFFFFF
+        check("R8 banner Play fill is white, keeping its alpha", (w >>> 56) == 0xDB && ((w >>> 32) & 0xFFFFFF) == 0xFFFFFF
                 && (w & 0xFFFFFFFFL) == 0);
-        check("R15 banner Play icon and text are black", Look.bannerInk(Look.WHITE) == Look.BLACK);
+        check("R9 banner Play icon and text are black", Look.bannerInk(Look.WHITE) == Look.BLACK);
+
+        // R10: the glide back to the top always lands exactly on the top, without overshooting
+        boolean lands = true;
+        for (int from : new int[]{0, 1, 3, 164, 5000, 100000}) {
+            int left = from;
+            for (int n = Rows.GLIDE_STEPS; n > 0 && left > 0; n--) {
+                int d = Rows.step(left, n);
+                lands &= d > 0 && d <= left;
+                left -= d;
+            }
+            lands &= left == 0;
+        }
+        check("R10 focusing the banner's Play glides exactly to the top", lands);
 
         System.out.println(pass + " passed, " + fail + " failed");
         if (fail > 0) System.exit(1);
-    }
-
-    static Rows.Cell plain() {
-        return new Rows.Cell() {
-            Object v;
-
-            public Object get() {
-                return v;
-            }
-
-            public void set(Object x) {
-                v = x;
-            }
-        };
     }
 
     static Object failure() {
@@ -172,7 +132,4 @@ public final class RowsTest {
         }
     }
 
-    static kotlin.jvm.functions.Function2 f() {
-        return (a, b) -> kotlin.Unit.INSTANCE;
-    }
 }

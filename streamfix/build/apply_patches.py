@@ -623,40 +623,24 @@ def movie_rows(s):
     return s[:i] + new + s[i + len(call):]
 
 
-def frame_rows(s):
-    """sb.x.e (the C-flix page frame): the filters and row slots pass their rectangles (from the skin
-    layout nc.a, or the computed sb.p) through Rows, and the banner and caption slots ask Rows
-    whether to draw, with the layout (v1), so on the Movies page the rows can lift the one-row cap,
-    draw the caption themselves and hide the banner once scrolled down."""
-    m = re.search(r"\.method public static final e\(Lnc/a;FFZ.*?\n\.end method", s, re.S)
+def movies_page(s):
+    """bc.a.e (the Movies page) without a skin layout: a column of banner, filters, caption and row.
+    The column's modifier goes through Rows.page (vertical scrolling), and its caption through
+    Rows.caption (left out once the rows, which draw it themselves, have loaded)."""
+    m = re.search(r"\.method public static final e\(Lkotlin/jvm/functions/Function1;Loc/t0;Lb1/u;I\)V.*?\n\.end method", s, re.S)
     body = m.group(0)
-    assert "    move-object/from16 v1, p0\n" in body
-    for reg, name in (("v5", "hero"), ("v6", "caption")):
-        pat = re.compile(r"    if-eqz %s, (:cond_\w+)\n((?:\s*\.line \d+\n)*\s*)const-string v12, \"%s\"" % (reg, name))
-        assert len(pat.findall(body)) == 1, name
-        body = pat.sub(lambda g: "    invoke-static {%s, v1}, %s->%s(Lkotlin/jvm/functions/Function2;Lnc/a;)Z\n\n"
-                       "    move-result v12\n\n    if-eqz v12, %s\n%sconst-string v12, \"%s\""
-                       % (reg, ROWS, name, g.group(1), g.group(2), name), body)
-    for name, reg, call, fn in (("filters", "v12", "    invoke-static {v12, v2, v13, v0, v3}, Lsb/x;->C(", "filtersRect"),
-                                ("row", "v10", "    invoke-static {v10, v2, v11, v0, v3}, Lsb/x;->C(", "rowRect")):
-        a = body.index('const-string v12, "%s"' % name)
-        i = body.index(call, a)
-        body = body[:i] + "    invoke-static {v1, %s}, %s->%s(Lnc/a;Lnc/c;)Lnc/c;\n\n    move-result-object %s\n\n" \
-            % (reg, ROWS, fn, reg) + body[i:]
+    a = body.index("    const v2, -0x4ef2b472\n")
+    get = "    sget-object v2, La0/f2;->c:La0/f0;\n"
+    i = body.index(get, a) + len(get)
+    body = body[:i] + "\n    invoke-static {v2, v1}, " + ROWS + "->page(Lp1/r;Lb1/u;)Lp1/r;\n\n" \
+        "    move-result-object v2\n" + body[i:]
+    draw = "    invoke-virtual {%s, v1, v13}, Lj1/o;->invoke(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;\n"
+    banner, filters, caption = (body.index(draw % r, a) for r in ("v4", "v6", "v5"))
+    assert banner < filters < caption < body.index("Lnc/j;->g:F", caption)
+    assert "move-result" not in body[caption:caption + len(draw) + 60]
+    body = body[:caption] + "    invoke-static {v5, v1, v13}, " + ROWS + \
+        "->caption(Lj1/o;Lb1/u;Ljava/lang/Object;)V\n" + body[caption + len(draw % "v5"):]
     return s[:m.start()] + body + s[m.end():]
-
-
-def movies_layout(s):
-    """bc.a.e (the Movies page): its skin layout (nc.i.a(.., "movies")) is handed to Rows, so the page
-    frame hooks know which frame is the Movies page."""
-    get = "    invoke-static {v0, v9}, Lnc/i;->a(Lnc/h;Ljava/lang/String;)Lnc/a;\n"
-    assert s.count(get) == 1 and 'const-string v9, "movies"' in s
-    i = s.index(get) + len(get)
-    res = re.match(r"(\s*(?:\.line \d+\s*)*)    move-result-object v20\n", s[i:])
-    assert res
-    j = i + res.end()
-    return s[:j] + "\n    invoke-static/range {v20 .. v20}, " + ROWS + "->moviesLayout(Lnc/a;)Lnc/a;\n\n" \
-        "    move-result-object v20\n" + s[j:]
 
 
 def banner_play(s):
@@ -732,8 +716,7 @@ def main():
     edit(root, "android/support/v4/media/session/b.smali", cflix_metrics)
     edit(root, "ec/n0.smali", player_red_progress)
     edit(root, "bc/y.smali", movie_rows)
-    edit(root, "sb/x.smali", frame_rows)
-    edit(root, "bc/a.smali", movies_layout)
+    edit(root, "bc/a.smali", movies_page)
     edit(root, "vd/g.smali", banner_play)
     brand_files(root)
     brand_strings(root)

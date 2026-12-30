@@ -1,4 +1,4 @@
 {
-  "Version": 910,
-  "Changelog": "Media-HQ v7.3: fixes the Movies page rows - no more overlapping 'Movies' heading, all rows fit and scroll to the bottom of the screen, and the banner hides once you scroll down."
+  "Version": 911,
+  "Changelog": "Media-HQ v7.4: the Movies page now scrolls as one page - the rows fill the empty space at the bottom, and the old 'Movies' heading no longer overlaps Trending Now."
 }
