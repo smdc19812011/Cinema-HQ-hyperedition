@@ -9,10 +9,10 @@ v6.6 adds **playback focus** to leave more of the device to the video, and v6.7 
 blending at 120 fps** for TVs with a 120 Hz mode. v6.8 removes skins and makes the app's built-in
 **Netflix-style interface** the only look, and v6.9 renames the app **Media-HQ** with a new
 opening animation, icons and TV banner. v7.0 makes the screens closer to Netflix (white Play
-buttons, smaller cards, red progress bar) and changes the opening to a glitch style. It's for personal use: it isn't from or endorsed by Inside4ndroid, and it's signed with
+buttons, smaller cards, red progress bar), and v7.1 has a new cinematic opening. It's for personal use: it isn't from or endorsed by Inside4ndroid, and it's signed with
 a different key from the official app.
 
-**[`CinemaHQ-v9.1-streamfix.apk`](CinemaHQ-v9.1-streamfix.apk)** (v7.0, update version 907)
+**[`CinemaHQ-v9.1-streamfix.apk`](CinemaHQ-v9.1-streamfix.apk)** (v7.1, update version 908)
 
 ## Why playback stalled
 
@@ -182,6 +182,11 @@ a different key from the official app.
   switched.
 - Updating re-runs the device check once, so it can look for a 90 Hz mode.
 
+**New opening animation** (v7.1): an original cinematic opener (not a copy of any service's
+intro). On black, a thin red light line flares out from the centre and opens like a slit to reveal
+MEDIA HQ, backlit in red; a red glow sweeps behind the letters, then the slit closes back to the
+line, which flares and shrinks to a point. 3.5 s at 1080p60, about 0.85 MB.
+
 **Closer to Netflix** (v7.0), from screenshots of the TV:
 
 - The top bar's red brand now says **MEDIA HQ** (v6.9 missed it: it's drawn in code, `a.a`).
@@ -193,9 +198,7 @@ a different key from the official app.
   of four. Card Size in Settings still scales them.
 - The player's progress bar is **red** while playing; it used to be red only while selected and
   dark grey otherwise.
-- New **opening animation**: a dim, drifting wall of film-still tiles (drawn, not real films);
-  MEDIA HQ arrives in glitch tears with colour-split stripes inside white-outlined letters, flickers
-  and glitches once more, then tears away to black. It's 3.5 s at 1080p60 like before, about 3 MB.
+- A glitch-style opening animation (replaced in v7.1).
 - Not done yet: a darker fade behind the detail page text, and a red scrubber dot.
 
 **Renamed to Media-HQ** (v6.9):
@@ -259,9 +262,9 @@ a different key from the official app.
 - `version.json` holds `Version`, a whole number in the app's scheme (major × 100 + minor, so 902
   shows as v9.2), and `Changelog`, the text shown in the update prompt. The app offers the update
   when `Version` is higher than its own.
-- This build is 907 (v6.5 was 902 ... v6.9 906, so all of them offer it as an update). Builds before v6.5 still check cinemahq.app; install one of these by hand once.
+- This build is 908 (v6.5 was 902 ... v7.0 907, so all of them offer it as an update). Builds before v6.5 still check cinemahq.app; install one of these by hand once.
 - To publish an update:
-  1. Raise `INSTALLED` in `src/com/chq/fix/Update.java` (to 908, say) and rebuild.
+  1. Raise `INSTALLED` in `src/com/chq/fix/Update.java` (to 909, say) and rebuild.
   2. Set `Version` in `version.json` to the same number and write the changelog.
   3. Commit the new APK and `version.json` together and push to `main`.
 
@@ -408,7 +411,7 @@ display mode choice, 90 and 120 fps blending, playback focus, the fixed interfac
 | Fixed interface | any saved skin (none, classic, Arctic, a custom one) becomes C-flix; installed skins never loaded or listed |
 | Playback focus | on by default; far buffer uses 1 connection only while generating frames with focus on; frame generation thread at display priority (−8) with focus on; source checks run when no video plays |
 | Missed refreshes | percentage of the last second's refreshes; shown only while frame generation works |
-| Update check | version.json and the APK come from this repository; version.json's Version equals this build's (907), above the official 901 |
+| Update check | version.json and the APK come from this repository; version.json's Version equals this build's (908), above the official 901 |
 | FPS display status | follows the current video only; keeps the skip reason when the player gets its surface back; clears when the player lets go of the surface; off by default |
 
 `test/shader_test.py` runs the shipped shaders on Mesa's software OpenGL ES 2 with test frames

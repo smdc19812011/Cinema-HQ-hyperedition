@@ -239,102 +239,76 @@ def mosaic_wall(W, H, seed=7):
 
 
 def video(fonts, out, ffmpeg="ffmpeg"):
-    """3.5 s, 1920x1080, 60 fps: a dim, drifting wall of film-still tiles; MEDIA HQ arrives in
-    glitch tears with colour-split stripes inside white-outlined letters, holds with the stripes
-    flickering (one burst mid-way), then glitches out to black."""
+    """3.5 s, 1920x1080, 60 fps, an original cinematic opener: a thin red light line flares out
+    from the centre, opens like a slit to reveal MEDIA HQ backlit in red, a red glow sweeps behind
+    the letters, then the slit closes back to the line, which flares and shrinks to a point."""
     import numpy as np
     import random
     W, H, FPS, N = 1920, 1080, 60, 210
-    rnd = random.Random(11)
-    wall = mosaic_wall(W + 240, H + 140)
-    wall_np = np.asarray(wall).astype(np.float32)
-
-    cap = 300
+    cap = 250
     mark = wordmark(fonts, cap, bar=False)
-    pad = 60
+    pad = 120
     MW, MH = mark.width + 2 * pad, mark.height + 2 * pad
-    alpha = Image.new("L", (MW, MH), 0)
-    alpha.paste(mark.getchannel("A"), (pad, pad))
-    outline = alpha.filter(ImageFilter.MaxFilter(11))
-    a_np = np.asarray(alpha).astype(np.float32) / 255
-    o_np = np.asarray(outline).astype(np.float32) / 255
-    shadow_np = np.asarray(outline.filter(ImageFilter.GaussianBlur(14))).astype(np.float32) / 255
-    stripes_pal = np.array([(214, 52, 214), (94, 224, 230), (242, 215, 74), (255, 255, 255), (40, 20, 60),
-                            (229, 9, 20), (160, 60, 220), (255, 140, 200)], np.float32)
-    x0, y0 = (W - MW) // 2, (H - MH) // 2 - 20
+    letters = Image.new("L", (MW, MH), 0)
+    letters.paste(mark.getchannel("A"), (pad, pad))
+    let_np = np.asarray(letters).astype(np.float32) / 255
+    halo_np = np.asarray(letters.filter(ImageFilter.GaussianBlur(40))).astype(np.float32) / 255
+    x0, y0 = (W - MW) // 2, (H - MH) // 2
+    cy = H // 2
+    red = np.array(RED, np.float32)
+    yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+    rnd = np.random.default_rng(5)
 
-    def stripes(n):
-        r = random.Random(n // 3)  # change every 3 frames
-        col = np.zeros((MH, 3), np.float32)
-        yy = 0
-        while yy < MH:
-            h = r.randint(4, 26)
-            col[yy:yy + h] = stripes_pal[r.randrange(len(stripes_pal))]
-            yy += h
-        img = np.repeat(col[:, None, :], MW, axis=1)
-        for _ in range(6):  # short horizontal blocks of a different colour
-            by, bx = r.randrange(MH), r.randrange(MW)
-            img[by:by + r.randint(3, 14), bx:bx + r.randint(40, 260)] = stripes_pal[r.randrange(len(stripes_pal))]
-        return img
-
-    def glitch_amount(t):
-        g = 0.0
-        if t < 1.15:
-            g = max(g, 1 - (t - 0.35) / 0.8) if t > 0.35 else 0.0
-        if 1.95 < t < 2.15:
-            g = max(g, 0.55)
-        if t > 2.75:
-            g = max(g, min(1.0, (t - 2.75) / 0.5))
-        return g
-
-    proc = None
     os.makedirs(os.path.join(out, "raw"), exist_ok=True)
     proc = subprocess.Popen([ffmpeg, "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "%dx%d" % (W, H),
-                             "-r", str(FPS), "-i", "-", "-c:v", "libx264", "-preset", "slow", "-crf", "20",
+                             "-r", str(FPS), "-i", "-", "-c:v", "libx264", "-preset", "slow", "-crf", "18",
                              "-pix_fmt", "yuv420p", "-profile:v", "high", "-movflags", "+faststart",
                              os.path.join(out, "raw", "splash.mp4")], stdin=subprocess.PIPE)
-    yy, xx = np.mgrid[0:H, 0:W]
-    vignette = np.clip(1.25 - (((xx - W / 2) / (W * 0.62)) ** 2 + ((yy - H / 2) / (H * 0.58)) ** 2), 0, 1)
-    vignette = vignette.astype(np.float32)[..., None]
     for n in range(N):
         t = n / FPS
-        # background: drifting wall, fades in, dims under the logo, fades out at the end
-        dx, dy = int(40 + 120 * t / 3.5), int(30 + 40 * t / 3.5)
-        bg = wall_np[dy:dy + H, dx:dx + W]
-        level = 0.36 * ease_out(t / 0.5) * (1 - ease_in((t - 2.9) / 0.55))
-        frame = bg * level * vignette
-        g = glitch_amount(t)
-        appear = ease_out((t - 0.35) / 0.5) * (1 - ease_in((t - 3.05) / 0.4))
-        if appear > 0:
-            fill = stripes(n)
-            letter = a_np[..., None]
-            ring = np.clip(o_np - a_np, 0, 1)[..., None]
-            layer = fill * letter + 255 * ring
-            lay_a = np.clip(o_np, 0, 1)[..., None] * appear
-            # glitch: tear horizontal slices sideways, split colour channels
-            if g > 0:
-                rr = random.Random(n * 7919)
-                layer = layer.copy()
-                lay_a = lay_a.copy()
-                for _ in range(int(3 + 14 * g)):
-                    sy, sh = rr.randrange(MH), rr.randint(4, int(10 + 50 * g))
-                    shift = int(rr.uniform(-1, 1) * 160 * g)
-                    layer[sy:sy + sh] = np.roll(layer[sy:sy + sh], shift, axis=1)
-                    lay_a[sy:sy + sh] = np.roll(lay_a[sy:sy + sh], shift, axis=1)
-                split = int(18 * g)
-                if split:
-                    layer[..., 0] = np.roll(layer[..., 0], split, axis=1)
-                    layer[..., 2] = np.roll(layer[..., 2], -split, axis=1)
-            region = frame[y0:y0 + MH, x0:x0 + MW]
-            sh_a = shadow_np[..., None] * 0.75 * appear
-            region *= (1 - sh_a)
-            region[:] = region * (1 - lay_a) + layer * lay_a
-        # thin scan-line flicker over everything while glitching
-        if g > 0.2:
-            rr = random.Random(n)
-            for _ in range(int(4 * g)):
-                ly = rr.randrange(H)
-                frame[ly:ly + 2] = np.clip(frame[ly:ly + 2] + 90 * g, 0, 255)
+        frame = np.zeros((H, W, 3), np.float32)
+        # the light line: grows out from the centre, then later shrinks to a point
+        grow = ease_out(t / 0.45)
+        shrink = ease_in((t - 2.95) / 0.45)
+        half_len = (W * 0.42) * grow * (1 - shrink)
+        line_glow = 0.0
+        if t < 0.55:
+            line_glow = ease_out(t / 0.3)
+        elif t > 2.5:
+            line_glow = min(1.0, (t - 2.5) / 0.35) * (1 - ease_in((t - 3.2) / 0.3))
+        # the slit: opens 0.35-1.05 s, closes 2.4-2.9 s
+        opening = ease_out((t - 0.35) / 0.7) * (1 - ease_in((t - 2.4) / 0.5))
+        if half_len > 1 and line_glow > 0:
+            dx = np.clip(1 - np.abs(xx - W / 2) / half_len, 0, 1) ** 0.6
+            core = np.exp(-((yy - cy) / 2.2) ** 2) * dx
+            bloom = np.exp(-((yy - cy) / 26.0) ** 2) * dx * 0.55
+            flare = np.exp(-((yy - cy) / 160.0) ** 2) * np.exp(-((xx - W / 2) / (half_len * 0.9 + 1)) ** 2) * 0.22
+            lum = (bloom + flare)[..., None] * line_glow
+            frame += lum * red + core[..., None] * line_glow * np.array([255, 235, 230], np.float32)
+        if opening > 0:
+            # letters revealed inside a band that opens from the centre line
+            half_open = (MH / 2) * opening
+            band = np.clip((half_open - np.abs(np.arange(MH, dtype=np.float32) - MH / 2)) / 6, 0, 1)[:, None]
+            scale_push = 1.0 + 0.04 * min(max((t - 1.0) / 1.4, 0), 1)
+            # red backlight that sweeps left to right behind the letters
+            sweep_x = (t - 0.9) / 1.5
+            cxs = MW * (-0.1 + 1.2 * min(max(sweep_x, 0), 1))
+            sweep = np.exp(-((np.arange(MW, dtype=np.float32) - cxs) / (MW * 0.22)) ** 2)[None, :]
+            glow = (0.55 + 0.75 * sweep) * halo_np * band
+            text = let_np * band
+            layer = glow[..., None] * red * 1.4
+            layer = layer * (1 - text[..., None]) + text[..., None] * np.array([255, 255, 255], np.float32)
+            lay_img = Image.fromarray(np.clip(layer, 0, 255).astype(np.uint8))
+            if scale_push != 1.0:
+                sw, sh = int(MW * scale_push), int(MH * scale_push)
+                lay_img = lay_img.resize((sw, sh), Image.BICUBIC)
+            else:
+                sw, sh = MW, MH
+            lx, ly = (W - sw) // 2, (H - sh) // 2
+            region = frame[ly:ly + sh, lx:lx + sw]
+            region += np.asarray(lay_img).astype(np.float32)
+        # fine film grain so the blacks don't band
+        frame += rnd.normal(0, 2.0, (H, W, 1)).astype(np.float32)
         proc.stdin.write(np.clip(frame, 0, 255).astype(np.uint8).tobytes())
     proc.stdin.close()
     if proc.wait() != 0:
