@@ -605,37 +605,52 @@ ROWS = "Lcom/chq/fix/Rows;"
 ROW_CALL = "Lvd/g;->d(Ljava/util/List;Lkotlin/jvm/functions/Function1;Lp1/r;FFLkotlin/jvm/functions/Function0;ILa0/t1;Lj1/o;Lb1/u;II)V"
 
 
-def movie_rows(s):
-    """bc.y case 0 (the Movies page row, page model oc.t0 in field e): the single row call goes to
-    Rows.movies with the same arguments plus the page model (v6 is free there), which adds the
-    Trending Now / Most Popular / New Releases rows above it."""
-    a = s.index("    check-cast v1, Loc/t0;\n")
+def page_rows(s):
+    """bc.y (the TV Shows and Movies pages' row, page model oc.b3 or oc.t0 in field e): each single row
+    call goes to Rows.rows with the same arguments plus the page model (v6 is free there), which adds
+    the ranked rows above it."""
     call = "    invoke-static/range {v7 .. v18}, " + ROW_CALL + "\n"
-    i = s.index(call, a)
-    assert s.count(call) == 2 and s.count(call, a) == 1  # TV case first, then Movies
-    new = "    iget-object v6, v0, Lbc/y;->e:Ljava/lang/Object;\n\n    invoke-static/range {v6 .. v18}, " + ROWS + \
-        "->movies(Ljava/lang/Object;" + ROW_CALL[ROW_CALL.index("(") + 1:] + "\n"
-    return s[:i] + new + s[i + len(call):]
+    assert s.count(call) == 2
+    assert s.index("check-cast v1, Loc/b3;") < s.index(call) < s.index("check-cast v1, Loc/t0;") < s.rindex(call)
+    return s.replace(call, "    iget-object v6, v0, Lbc/y;->e:Ljava/lang/Object;\n\n    invoke-static/range {v6 .. v18}, "
+                     + ROWS + "->rows(Ljava/lang/Object;" + ROW_CALL[ROW_CALL.index("(") + 1:] + "\n")
 
 
-def movies_page(s):
-    """bc.a.e (the Movies page) without a skin layout: a column of banner, filters, caption and row.
-    The column's modifier goes through Rows.page (vertical scrolling), and its caption through
-    Rows.caption (left out once the rows, which draw it themselves, have loaded)."""
-    m = re.search(r"\.method public static final e\(Lkotlin/jvm/functions/Function1;Loc/t0;Lb1/u;I\)V.*?\n\.end method", s, re.S)
+def scrolling_page(s, method, group, name, c, changed):
+    """A browse page (bc.a.e Movies, kc.a.f TV Shows) without a skin layout: a column of banner, filters,
+    caption and row. The column's modifier goes through Rows.<name>Page (vertical scrolling), and its
+    caption through Rows.<name>Caption (left out once the rows, which draw it themselves, have loaded).
+    c and changed are the registers holding the composer and the children's `changed` argument."""
+    m = re.search(r"\.method public static final " + re.escape(method) + r".*?\n\.end method", s, re.S)
     body = m.group(0)
-    a = body.index("    const v2, -0x4ef2b472\n")
+    a = body.index("    const v2, %s\n" % group)
     get = "    sget-object v2, La0/f2;->c:La0/f0;\n"
     i = body.index(get, a) + len(get)
-    body = body[:i] + "\n    invoke-static {v2, v1}, " + ROWS + "->page(Lp1/r;Lb1/u;)Lp1/r;\n\n" \
+    body = body[:i] + "\n    invoke-static {v2, %s}, %s->%sPage(Lp1/r;Lb1/u;)Lp1/r;\n\n" % (c, ROWS, name) + \
         "    move-result-object v2\n" + body[i:]
-    draw = "    invoke-virtual {%s, v1, v13}, Lj1/o;->invoke(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;\n"
+    draw = "    invoke-virtual {%s, " + c + ", " + changed + \
+        "}, Lj1/o;->invoke(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;\n"
     banner, filters, caption = (body.index(draw % r, a) for r in ("v4", "v6", "v5"))
     assert banner < filters < caption < body.index("Lnc/j;->g:F", caption)
     assert "move-result" not in body[caption:caption + len(draw) + 60]
-    body = body[:caption] + "    invoke-static {v5, v1, v13}, " + ROWS + \
-        "->caption(Lj1/o;Lb1/u;Ljava/lang/Object;)V\n" + body[caption + len(draw % "v5"):]
+    body = body[:caption] + "    invoke-static {v5, %s, %s}, %s->%sCaption(Lj1/o;Lb1/u;Ljava/lang/Object;)V\n" \
+        % (c, changed, ROWS, name) + body[caption + len(draw % "v5"):]
     return s[:m.start()] + body + s[m.end():]
+
+
+def movies_page(s):
+    return scrolling_page(s, "e(Lkotlin/jvm/functions/Function1;Loc/t0;Lb1/u;I)V", "-0x4ef2b472", "movies", "v1", "v13")
+
+
+def show_star(s):
+    """ac.a0 (a show's page): the star before the rating was saved in the wrong encoding."""
+    bad = '"\\u00e2\\u02dc\\u2026 "'
+    assert s.count(bad) == 1
+    return s.replace(bad, '"\\u2605 "')
+
+
+def shows_page(s):
+    return scrolling_page(s, "f(Lkotlin/jvm/functions/Function1;Loc/b3;Lb1/u;I)V", "-0x577c3172", "shows", "v0", "v14")
 
 
 def trakt_headers(s):
@@ -717,8 +732,10 @@ def main():
     edit(root, "bc/l.smali", primary_ink)
     edit(root, "android/support/v4/media/session/b.smali", cflix_metrics)
     edit(root, "ec/n0.smali", player_red_progress)
-    edit(root, "bc/y.smali", movie_rows)
+    edit(root, "bc/y.smali", page_rows)
     edit(root, "bc/a.smali", movies_page)
+    edit(root, "kc/a.smali", shows_page)
+    edit(root, "ac/a0.smali", show_star)
     edit(root, "vd/g.smali", banner_play)
     edit(root, "nb/f.smali", trakt_headers)
     no_sharing.remove(root)

@@ -10,10 +10,10 @@ blending at 120 fps** for TVs with a 120 Hz mode. v6.8 removes skins and makes t
 **Netflix-style interface** the only look, and v6.9 renames the app **Media-HQ** with a new
 opening animation, icons and TV banner. v7.0 makes the screens closer to Netflix (white Play
 buttons, smaller cards, red progress bar), v7.1 has a new cinematic opening, and v7.2 adds Trending, Most Popular and
-New Releases rows to the Movies page. v7.5 removes the bandwidth-sharing SDKs, and v7.6 ranks the Movies rows from several sources. It's for personal use: it isn't from or endorsed by Inside4ndroid, and it's signed with
+New Releases rows to the Movies page. v7.5 removes the bandwidth-sharing SDKs, v7.6 ranks the Movies rows from several sources, and v7.7 adds rows to the TV Shows page. It's for personal use: it isn't from or endorsed by Inside4ndroid, and it's signed with
 a different key from the official app.
 
-**[`CinemaHQ-v9.1-streamfix.apk`](CinemaHQ-v9.1-streamfix.apk)** (v7.6, update version 913)
+**[`CinemaHQ-v9.1-streamfix.apk`](CinemaHQ-v9.1-streamfix.apk)** (v7.7, update version 914)
 
 ## Why playback stalled
 
@@ -203,24 +203,43 @@ Google's Firebase (messaging, analytics, crash reports) is a separate thing and 
 with empty space below, and the old "Movies" heading over "Trending Now". Both versions patched the page
 frame used by skin layouts (`sb.x.e`), but since v6.8 no skin layout is installed, so the Movies page never
 runs that code: it takes the other branch of `bc.a.e`, a plain column of banner, filters, heading and row.
-Now that column scrolls (`Rows.page`), so the rows use the whole screen and the banner moves off the top as
-you go down (focusing the banner's Play button glides back to the very top), and the column's own heading is left out once the rows have loaded (`Rows.caption`). The v7.2
+Now that column scrolls (`Rows.moviesPage`), so the rows use the whole screen and the banner moves off the top as
+you go down (focusing the banner's Play button glides back to the very top), and the column's own heading is left out once the rows have loaded (`Rows.moviesCaption`). The v7.2
 and v7.3 frame hooks are removed.
 
+**Rows on the TV Shows page** (v7.7). TV Shows had one row and empty space under it; now it scrolls and has
+rows like Movies. Both pages share the same code (`Shelf.java` picks the titles, `Rows.java` draws them).
+
+| Row | Ranked by |
+| --- | --- |
+| Trending Now | Trakt (being watched right now) blended with TMDB's trending this week |
+| Most Popular | Trakt (most watched this week) and Cinemeta, blended |
+| New Shows | Shows first aired in the last 90 days: those on the viewing charts first, then TMDB's most popular |
+| Top 10 on Netflix | Netflix's own weekly file: worldwide, English and non-English together, by views, one place per show |
+| Most Watched of All Time | Trakt |
+| TV Shows | The page's own row (TMDB), which follows the filters |
+
+- The rules are the same as for Movies: each show is in one row only, Netflix's list is kept whole, and the
+  lists are saved for 6 hours.
+- Also fixed: the star before the rating on a show's page was garbled ("â˜…"), a mistake in the original app.
+- Apple's TV chart isn't used: it ranks season sales, so it's mostly old box sets on offer.
+- Netflix's file has names but no years, so a show's id is taken from another chart that has the same name;
+  otherwise it's matched by name, recent shows first. That's the likeliest place for a wrong match.
+
 **Rows from several rankings** (v7.6). The Movies rows used to come from one source, TMDB's popularity
-score, so they all showed nearly the same films. Now (`Charts.java`, `Rows.java`):
+score, so they all showed nearly the same films. Now (`Charts.java`, `Shelf.java`):
 
 | Row | Ranked by |
 | --- | --- |
 | Trending Now | Trakt (being watched right now) blended with TMDB's trending this week |
 | Most Popular | Trakt (most watched this week), Cinemeta (Stremio's catalogue) and Apple's store chart, blended |
-| New Releases | The same three plus TMDB, only films released in the last 90 days |
+| New Releases | Films from the last 90 days: those on the viewing and store charts first, then TMDB's most popular (v7.7) |
 | Top 10 on Netflix | Netflix's own weekly Top 10 file: worldwide, English and non-English films together, by views |
 | Box Office | Trakt's US weekend box office |
 | Movies | The page's own row (TMDB), which follows the Genre / Sort / Year filters |
 
 - **Each film is shown once.** Netflix's Top 10 and Box Office keep their full, true order (a film can be on
-  both); the other rows leave out anything in those two or in a row above. So the biggest cinema films are
+  both); the other rows leave out anything in those two or in a row above, and anything not released yet. So the biggest cinema films are
   in Box Office rather than Trending Now. The Movies row also skips them until you set a filter.
 - Blending: a film scores on every list it's on, more the higher it is, so films that several sources agree on
   come first.
@@ -242,7 +261,6 @@ rows above the page's own Movies row.
   can't be reached, the page looks as before (it retries after a minute).
 - The banner's **Play** button is now white with black text too (it's a different button from the one
   v7.0 changed, `vd.g.b`).
-- Only the Movies page has the rows so far, not TV Shows.
 
 **New opening animation** (v7.1): an original cinematic opener (not a copy of any service's
 intro). On black, a thin red light line flares out from the centre and opens like a slit to reveal
@@ -324,9 +342,9 @@ line, which flares and shrinks to a point. 3.5 s at 1080p60, about 0.85 MB.
 - `version.json` holds `Version`, a whole number in the app's scheme (major × 100 + minor, so 902
   shows as v9.2), and `Changelog`, the text shown in the update prompt. The app offers the update
   when `Version` is higher than its own.
-- This build is 913 (v6.5 was 902 ... v7.5 912, so all of them offer it as an update). Builds before v6.5 still check cinemahq.app; install one of these by hand once.
+- This build is 914 (v6.5 was 902 ... v7.6 913, so all of them offer it as an update). Builds before v6.5 still check cinemahq.app; install one of these by hand once.
 - To publish an update:
-  1. Raise `INSTALLED` in `src/com/chq/fix/Update.java` (to 914, say) and rebuild.
+  1. Raise `INSTALLED` in `src/com/chq/fix/Update.java` (to 915, say) and rebuild.
   2. Set `Version` in `version.json` to the same number and write the changelog.
   3. Commit the new APK and `version.json` together and push to `main`.
 

@@ -1,4 +1,4 @@
 {
-  "Version": 913,
-  "Changelog": "Media-HQ v7.6: the Movies rows now come from several rankings (Trakt, Netflix's weekly Top 10, Apple, Stremio's Cinemeta and TMDB) instead of one, with new Top 10 on Netflix and Box Office rows, and each row shows different films."
+  "Version": 914,
+  "Changelog": "Media-HQ v7.7: the TV Shows page now has rows like Movies, ranked from Trakt, Netflix's weekly Top 10, Stremio's Cinemeta and TMDB: Trending Now, Most Popular, New Shows, Top 10 on Netflix and Most Watched of All Time. New Releases on Movies now puts films people are watching first."
 }

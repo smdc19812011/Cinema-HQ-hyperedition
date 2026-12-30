@@ -25,9 +25,10 @@ import okhttp3.Request;
 import okhttp3.Response;
 
 /**
- * Film charts from outside TMDB, for the Movies page rows (Rows): Trakt (watched right now, watched
- * this week, US box office), Netflix's published weekly Top 10, Apple's store chart and Cinemeta
- * (Stremio's catalogue). Each is a plain ranked list of titles; any that can't be read is just empty.
+ * Film and TV charts from outside TMDB, for the rows on the Movies and TV Shows pages (Shelf): Trakt
+ * (watched right now, this week and ever, US box office), Netflix's published weekly Top 10, Apple's
+ * store chart and Cinemeta (Stremio's catalogue). Each is a plain ranked list of titles; any that
+ * can't be read is just empty. Apple's TV chart isn't used: it is mostly old box sets on sale.
  */
 final class Charts {
     private static final String TAG = "CHQCharts";
@@ -45,7 +46,7 @@ final class Charts {
     /** Damps how much a single source's very top ranks count when lists are blended. */
     static final double DAMP = 10;
 
-    /** One film on a chart, before it is matched to TMDB. */
+    /** One film or show on a chart, before it is matched to TMDB. */
     static final class Pick {
         final String title;
         final int year; // 0 = unknown
@@ -60,7 +61,7 @@ final class Charts {
             this.imdb = imdb;
         }
 
-        /** The same film? By id where both charts give one, otherwise by title and (roughly) year. */
+        /** The same title? By id where both charts give one, otherwise by title and (roughly) year. */
         boolean same(Pick o) {
             if (tmdb != 0 && o.tmdb != 0) return tmdb == o.tmdb;
             if (imdb != null && o.imdb != null) return imdb.equals(o.imdb);
@@ -77,45 +78,76 @@ final class Charts {
 
     List<Pick> watching = Collections.emptyList(), week = Collections.emptyList(),
             boxOffice = Collections.emptyList(), netflix = Collections.emptyList(),
-            apple = Collections.emptyList(), cinemeta = Collections.emptyList();
+            apple = Collections.emptyList(), cinemeta = Collections.emptyList(), allTime = Collections.emptyList();
+    /** How many lists were asked for, and how many loaded. */
+    private int asked, loaded;
 
-    /** How many of the six lists loaded. */
-    int loaded() {
-        int n = 0;
-        for (List l : new List[]{watching, week, boxOffice, netflix, apple, cinemeta}) if (!l.isEmpty()) n++;
-        return n;
+    boolean mostLoaded() {
+        return loaded * 3 >= asked * 2;
     }
 
-    /** Reads all the charts side by side. */
-    static Charts load() {
-        OkHttpClient plain = new OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS)
+    static Charts movies() {
+        Charts c = new Charts();
+        c.read(6, (web, trakt, pool) -> {
+            Future<List<Pick>> now = pool.submit(trakt(trakt, "movies/trending?limit=" + 2 * LIMIT));
+            Future<List<Pick>> week = pool.submit(trakt(trakt, "movies/watched/weekly?limit=" + 2 * LIMIT));
+            Future<List<Pick>> box = pool.submit(trakt(trakt, "movies/boxoffice"));
+            Future<List<Pick>> netflix = pool.submit(source("netflix films", () -> netflix(web, "Films")));
+            Future<List<Pick>> apple = pool.submit(source("apple", () -> apple(web, Locale.getDefault().getCountry())));
+            Future<List<Pick>> cinemeta = pool.submit(cinemeta(web, "movie"));
+            c.watching = c.count(now.get());
+            c.week = c.count(week.get());
+            c.boxOffice = c.count(box.get());
+            c.netflix = c.count(netflix.get());
+            c.apple = c.count(apple.get());
+            c.cinemeta = c.count(cinemeta.get());
+        });
+        return c;
+    }
+
+    static Charts shows() {
+        Charts c = new Charts();
+        c.read(5, (web, trakt, pool) -> {
+            Future<List<Pick>> now = pool.submit(trakt(trakt, "shows/trending?limit=" + 2 * LIMIT));
+            Future<List<Pick>> week = pool.submit(trakt(trakt, "shows/watched/weekly?limit=" + 2 * LIMIT));
+            Future<List<Pick>> ever = pool.submit(trakt(trakt, "shows/watched/all?limit=" + 2 * LIMIT));
+            Future<List<Pick>> netflix = pool.submit(source("netflix tv", () -> netflix(web, "TV")));
+            Future<List<Pick>> cinemeta = pool.submit(cinemeta(web, "series"));
+            c.watching = c.count(now.get());
+            c.week = c.count(week.get());
+            c.allTime = c.count(ever.get());
+            c.netflix = c.count(netflix.get());
+            c.cinemeta = c.count(cinemeta.get());
+        });
+        return c;
+    }
+
+    private interface Reading {
+        void run(OkHttpClient web, OkHttpClient trakt, ExecutorService pool) throws Exception;
+    }
+
+    /** Reads the lists side by side. */
+    private void read(int lists, Reading reading) {
+        asked = lists;
+        OkHttpClient web = new OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS)
                 .callTimeout(15, TimeUnit.SECONDS).build();
-        OkHttpClient trakt = plain.newBuilder().addInterceptor(new nb.f()).build(); // the app's Trakt headers
-        ExecutorService pool = Executors.newFixedThreadPool(6);
+        OkHttpClient trakt = web.newBuilder().addInterceptor(new nb.f()).build(); // the app's Trakt headers
+        ExecutorService pool = Executors.newFixedThreadPool(lists);
         try {
-            Future<List<Pick>> a = pool.submit(read("trakt now", () -> trakt(json(trakt, TRAKT + "movies/trending?limit=" + LIMIT))));
-            Future<List<Pick>> b = pool.submit(read("trakt week", () -> trakt(json(trakt, TRAKT + "movies/watched/weekly?limit=" + LIMIT))));
-            Future<List<Pick>> c = pool.submit(read("box office", () -> trakt(json(trakt, TRAKT + "movies/boxoffice"))));
-            Future<List<Pick>> d = pool.submit(read("netflix", () -> netflix(plain)));
-            Future<List<Pick>> e = pool.submit(read("apple", () -> apple(plain, Locale.getDefault().getCountry())));
-            Future<List<Pick>> f = pool.submit(read("cinemeta", () -> cinemeta(json(plain, CINEMETA + "catalog/movie/top.json"))));
-            Charts out = new Charts();
-            out.watching = a.get();
-            out.week = b.get();
-            out.boxOffice = c.get();
-            out.netflix = d.get();
-            out.apple = e.get();
-            out.cinemeta = f.get();
-            return out;
+            reading.run(web, trakt, pool);
         } catch (Exception e) {
             Log.w(TAG, "charts failed: " + e);
-            return new Charts();
         } finally {
             pool.shutdown();
         }
     }
 
-    private static Callable<List<Pick>> read(String name, Callable<List<Pick>> source) {
+    private List<Pick> count(List<Pick> l) {
+        if (!l.isEmpty()) loaded++;
+        return l;
+    }
+
+    private static Callable<List<Pick>> source(String name, Callable<List<Pick>> source) {
         return () -> {
             try {
                 List<Pick> l = source.call();
@@ -126,6 +158,14 @@ final class Charts {
                 return Collections.emptyList();
             }
         };
+    }
+
+    private static Callable<List<Pick>> trakt(OkHttpClient client, String path) {
+        return source("trakt " + path, () -> trakt(json(client, TRAKT + path)));
+    }
+
+    private static Callable<List<Pick>> cinemeta(OkHttpClient client, String kind) {
+        return source("cinemeta " + kind, () -> cinemeta(json(client, CINEMETA + "catalog/" + kind + "/top.json")));
     }
 
     private static Response get(OkHttpClient client, String url) throws java.io.IOException {
@@ -143,11 +183,12 @@ final class Charts {
 
     // ---------------------------------------------------------------- reading each source
 
-    /** Trakt: [{watchers|watcher_count|revenue, movie: {title, year, ids: {imdb, tmdb}}}] in rank order. */
+    /** Trakt: [{watchers|watcher_count|revenue, movie|show: {title, year, ids: {imdb, tmdb}}}] in rank order. */
     static List<Pick> trakt(JsonElement root) {
         List<Pick> out = new ArrayList<>();
         for (JsonElement e : root.getAsJsonArray()) {
             JsonObject m = object(e, "movie");
+            if (m == null) m = object(e, "show");
             JsonObject ids = object(m, "ids");
             add(out, text(m, "title"), number(text(m, "year")), number(text(ids, "tmdb")), text(ids, "imdb"));
         }
@@ -192,17 +233,17 @@ final class Charts {
         return out;
     }
 
-    private static List<Pick> netflix(OkHttpClient client) throws java.io.IOException {
+    private static List<Pick> netflix(OkHttpClient client, String kind) throws java.io.IOException {
         try (Response r = get(client, NETFLIX)) {
-            return netflix(r.body().charStream(), Rows.day(-NETFLIX_DAYS));
+            return netflix(r.body().charStream(), kind, Rows.day(-NETFLIX_DAYS));
         }
     }
 
     /**
-     * Netflix's weekly table (tab separated, newest week first): the ten most viewed films of the
-     * newest week, English and non-English together. Nothing if that week is before `oldest`.
+     * Netflix's weekly table (tab separated, newest week first): the ten most viewed titles of
+     * a kind ("Films" or "TV") in the newest week, English and non-English together. Nothing if that week is before `oldest`.
      */
-    static List<Pick> netflix(Reader in, String oldest) throws java.io.IOException {
+    static List<Pick> netflix(Reader in, String kind, String oldest) throws java.io.IOException {
         BufferedReader r = new BufferedReader(in);
         String line = r.readLine();
         if (line == null) return Collections.emptyList();
@@ -217,14 +258,16 @@ final class Charts {
             if (f.length < head.size()) continue;
             if (newest == null) newest = f[week];
             if (!f[week].equals(newest)) break;
-            if (!f[category].startsWith("Films")) continue;
+            if (!f[category].startsWith(kind)) continue;
             Pick p = new Pick(f[title], 0, 0, null);
             p.score = number(f[views]);
             out.add(p);
         }
         if (newest == null || newest.compareTo(oldest) < 0) return Collections.emptyList();
         sort(out);
-        return new ArrayList<>(out.subList(0, Math.min(10, out.size())));
+        List<Pick> top = new ArrayList<>();
+        for (Pick p : out) if (top.size() < 10 && find(top, p) < 0) top.add(p); // a show can have two seasons on it
+        return top;
     }
 
     private static void add(List<Pick> out, String title, int year, int tmdb, String imdb) {
@@ -251,6 +294,27 @@ final class Charts {
             }
         }
         sort(out);
+        return out;
+    }
+
+    /** The first list, then whatever the second one has besides. */
+    static List<Pick> then(List<Pick> first, List<Pick> second) {
+        List<Pick> out = new ArrayList<>(first);
+        for (Pick p : second) if (find(first, p) < 0) out.add(p);
+        return out;
+    }
+
+    /** Netflix gives names only; take the ids from another chart that has a title of the same name. */
+    @SafeVarargs
+    static List<Pick> identify(List<Pick> chart, List<Pick>... others) {
+        List<Pick> out = new ArrayList<>();
+        for (Pick p : chart) {
+            for (List<Pick> l : others) {
+                int at = p.tmdb == 0 ? find(l, p) : -1;
+                if (at >= 0) p = p.with(l.get(at));
+            }
+            out.add(p);
+        }
         return out;
     }
 
