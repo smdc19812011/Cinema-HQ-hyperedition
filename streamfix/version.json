@@ -1,4 +1,4 @@
 {
-  "Version": 909,
-  "Changelog": "Media-HQ v7.2: Trending Now, Most Popular and New Releases rows on the Movies page; the banner hides as you scroll down the rows; white Play button on the banner."
+  "Version": 910,
+  "Changelog": "Media-HQ v7.3: fixes the Movies page rows - no more overlapping 'Movies' heading, all rows fit and scroll to the bottom of the screen, and the banner hides once you scroll down."
 }

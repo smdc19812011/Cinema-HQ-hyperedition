@@ -45,8 +45,9 @@ public final class Rows {
     static final int PAGES = 2;
     /** Days back that still count as a new release. */
     static final int NEW_DAYS = 60;
-    /** Scroll distance (dp) after which the banner is hidden. */
-    static final float COLLAPSE_DP = 64f;
+    /** Scroll distance (dp) after which the banner is hidden: most of the first row has scrolled
+     *  away, so coming back up to the first row (and on to the filters) brings the banner back. */
+    static final float COLLAPSE_DP = 100f;
     /** The frame's caption slot sits this far above its row slot (dp); the rows start there. */
     static final float CAPTION_LIFT = 36f;
     /** Gap between the frame's banner and its row slot when filters are shown (dp). */
@@ -104,6 +105,33 @@ public final class Rows {
 
     // ---------------------------------------------------------------- page frame hooks (sb/x.e)
 
+    /** The Movies page's layout (nc/a), as handed to the page frame; set by bc/a.e. */
+    static volatile Object moviesLayout;
+    /** Top of the row slot (dp, in the frame) as last laid out for the Movies page. */
+    static volatile float rowTop = Float.NaN;
+
+    /** bc/a.e: remembers which layout is the Movies page's, so the frame hooks act only there. */
+    public static nc.a moviesLayout(nc.a layout) {
+        moviesLayout = layout;
+        return layout;
+    }
+
+    /** Whether the frame being drawn is the Movies page with its rows loaded. */
+    static boolean on(Object layout) {
+        return layout != null && layout == moviesLayout && data().get() != null;
+    }
+
+    /** How far the banner's height moves the sections below it up when it's hidden. */
+    static float shift(nc.a layout) {
+        nc.c hero = layout == null ? null : layout.a;
+        if (hero != null) return hero.d;
+        try {
+            return mc.b.b().i;
+        } catch (Throwable t) {
+            return 220f;
+        }
+    }
+
     static Object active() {
         return activeCell().get();
     }
@@ -121,24 +149,28 @@ public final class Rows {
         }
     }
 
-    /** Banner height: none once the rows are scrolled down. */
-    public static float heroHeight(float h) {
-        return collapsed() ? 0f : h;
+    /** Row slot: its one-row height cap lifted, and moved up when the banner is hidden. */
+    public static nc.c rowRect(nc.a layout, nc.c r) {
+        if (r == null || !on(layout)) return r;
+        float y = r.b - (collapsed() ? shift(layout) : 0f);
+        rowTop = y;
+        return new nc.c(r.a, y, r.c, NO_CAP);
     }
 
-    /** Row slot height cap: lifted while the rows are on screen. */
-    public static float rowHeight(float h) {
-        return active() != null ? NO_CAP : h;
+    /** Filter chips: moved up when the banner is hidden. */
+    public static nc.c filtersRect(nc.a layout, nc.c r) {
+        if (r == null || !on(layout) || !collapsed()) return r;
+        return new nc.c(r.a, r.b - shift(layout), r.c, r.d);
     }
 
     /** Whether the frame draws its banner. */
-    public static boolean hero(Function2 f) {
-        return f != null && !collapsed();
+    public static boolean hero(Function2 f, nc.a layout) {
+        return f != null && !(on(layout) && collapsed());
     }
 
-    /** Whether the frame draws its caption ("Movies"); the rows draw it themselves. */
-    public static boolean caption(Function2 f) {
-        return f != null && active() == null;
+    /** Whether the frame draws its caption ("Movies"); with the rows, they draw it themselves. */
+    public static boolean caption(Function2 f, nc.a layout) {
+        return f != null && !on(layout);
     }
 
     // ---------------------------------------------------------------- the rows (bc/y, Movies)
@@ -164,7 +196,8 @@ public final class Rows {
             mount = new Mount(scroll);
             c.j0(mount);
         }
-        float top = heroHeight(mc.b.b().i) + ROW_TOP - CAPTION_LIFT;
+        float slot = Float.isNaN(rowTop) ? shift(null) + ROW_TOP : rowTop;
+        float top = slot - CAPTION_LIFT;
         p1.r m = a0.c.o(p1.o.b, 0f, -CAPTION_LIFT);
         m = m.d(a0.f2.c);
         m = a0.c.u(m, 0f, 0f, 0f, top, 0);

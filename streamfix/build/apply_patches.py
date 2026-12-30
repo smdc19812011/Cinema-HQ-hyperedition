@@ -624,23 +624,39 @@ def movie_rows(s):
 
 
 def frame_rows(s):
-    """sb.x.e (the C-flix page frame): banner height and row-slot height pass through Rows before the
-    layout is worked out (sb.x.H), and the banner and caption slots ask Rows whether to draw, so the
-    Movies rows can lift the one-row cap, draw the caption themselves and hide the banner once
-    scrolled down."""
+    """sb.x.e (the C-flix page frame): the filters and row slots pass their rectangles (from the skin
+    layout nc.a, or the computed sb.p) through Rows, and the banner and caption slots ask Rows
+    whether to draw, with the layout (v1), so on the Movies page the rows can lift the one-row cap,
+    draw the caption themselves and hide the banner once scrolled down."""
     m = re.search(r"\.method public static final e\(Lnc/a;FFZ.*?\n\.end method", s, re.S)
     body = m.group(0)
-    h = "    invoke-static {v11, v2, v3, v4}, Lsb/x;->H(ZFFZ)Lsb/p;\n"
-    assert body.count(h) == 1
-    body = body.replace(h, "    invoke-static {v2}, " + ROWS + "->heroHeight(F)F\n\n    move-result v2\n\n"
-                        "    invoke-static {v3}, " + ROWS + "->rowHeight(F)F\n\n    move-result v3\n\n" + h)
-    for reg, name, fn in (("v5", "hero", "hero"), ("v6", "caption", "caption")):
+    assert "    move-object/from16 v1, p0\n" in body
+    for reg, name in (("v5", "hero"), ("v6", "caption")):
         pat = re.compile(r"    if-eqz %s, (:cond_\w+)\n((?:\s*\.line \d+\n)*\s*)const-string v12, \"%s\"" % (reg, name))
         assert len(pat.findall(body)) == 1, name
-        body = pat.sub(lambda g: "    invoke-static {%s}, %s->%s(Lkotlin/jvm/functions/Function2;)Z\n\n"
+        body = pat.sub(lambda g: "    invoke-static {%s, v1}, %s->%s(Lkotlin/jvm/functions/Function2;Lnc/a;)Z\n\n"
                        "    move-result v12\n\n    if-eqz v12, %s\n%sconst-string v12, \"%s\""
-                       % (reg, ROWS, fn, g.group(1), g.group(2), name), body)
+                       % (reg, ROWS, name, g.group(1), g.group(2), name), body)
+    for name, reg, call, fn in (("filters", "v12", "    invoke-static {v12, v2, v13, v0, v3}, Lsb/x;->C(", "filtersRect"),
+                                ("row", "v10", "    invoke-static {v10, v2, v11, v0, v3}, Lsb/x;->C(", "rowRect")):
+        a = body.index('const-string v12, "%s"' % name)
+        i = body.index(call, a)
+        body = body[:i] + "    invoke-static {v1, %s}, %s->%s(Lnc/a;Lnc/c;)Lnc/c;\n\n    move-result-object %s\n\n" \
+            % (reg, ROWS, fn, reg) + body[i:]
     return s[:m.start()] + body + s[m.end():]
+
+
+def movies_layout(s):
+    """bc.a.e (the Movies page): its skin layout (nc.i.a(.., "movies")) is handed to Rows, so the page
+    frame hooks know which frame is the Movies page."""
+    get = "    invoke-static {v0, v9}, Lnc/i;->a(Lnc/h;Ljava/lang/String;)Lnc/a;\n"
+    assert s.count(get) == 1 and 'const-string v9, "movies"' in s
+    i = s.index(get) + len(get)
+    res = re.match(r"(\s*(?:\.line \d+\s*)*)    move-result-object v20\n", s[i:])
+    assert res
+    j = i + res.end()
+    return s[:j] + "\n    invoke-static/range {v20 .. v20}, " + ROWS + "->moviesLayout(Lnc/a;)Lnc/a;\n\n" \
+        "    move-result-object v20\n" + s[j:]
 
 
 def banner_play(s):
@@ -717,6 +733,7 @@ def main():
     edit(root, "ec/n0.smali", player_red_progress)
     edit(root, "bc/y.smali", movie_rows)
     edit(root, "sb/x.smali", frame_rows)
+    edit(root, "bc/a.smali", movies_layout)
     edit(root, "vd/g.smali", banner_play)
     brand_files(root)
     brand_strings(root)

@@ -13,7 +13,7 @@ buttons, smaller cards, red progress bar), v7.1 has a new cinematic opening, and
 New Releases rows to the Movies page. It's for personal use: it isn't from or endorsed by Inside4ndroid, and it's signed with
 a different key from the official app.
 
-**[`CinemaHQ-v9.1-streamfix.apk`](CinemaHQ-v9.1-streamfix.apk)** (v7.2, update version 909)
+**[`CinemaHQ-v9.1-streamfix.apk`](CinemaHQ-v9.1-streamfix.apk)** (v7.3, update version 910)
 
 ## Why playback stalled
 
@@ -183,6 +183,14 @@ a different key from the official app.
   switched.
 - Updating re-runs the device check once, so it can look for a 90 Hz mode.
 
+**Movies page rows fixed** (v7.3), from screenshots of v7.2: the old "Movies" heading was drawn over
+"Trending Now", the rows were still squeezed into one row's height (Most Popular and New Releases cut
+off, empty space below) and the banner never hid. The page frame takes each section's position from the
+skin's layout (`nc.a`) before its own computed one (`sb.x.H`), and v7.2 had only changed the computed
+one. Now the frame passes the filters and row rectangles it actually uses through Rows, and only for the
+Movies page's own layout (handed over by `bc.a.e`), so other pages can't be affected. The banner hides
+after about 100 dp of scrolling (most of the first row), so coming back to the first row brings it back.
+
 **Movies page rows** (v7.2): the Movies page had one row and a lot of empty space under it. Now it has
 **Trending Now** (TMDB's trending this week), **Most Popular** and **New Releases** (the most popular films
 released in the last 60 days), up to 40 titles each, above the page's own Movies row, which still follows
@@ -280,9 +288,9 @@ line, which flares and shrinks to a point. 3.5 s at 1080p60, about 0.85 MB.
 - `version.json` holds `Version`, a whole number in the app's scheme (major × 100 + minor, so 902
   shows as v9.2), and `Changelog`, the text shown in the update prompt. The app offers the update
   when `Version` is higher than its own.
-- This build is 909 (v6.5 was 902 ... v7.1 908, so all of them offer it as an update). Builds before v6.5 still check cinemahq.app; install one of these by hand once.
+- This build is 910 (v6.5 was 902 ... v7.2 909, so all of them offer it as an update). Builds before v6.5 still check cinemahq.app; install one of these by hand once.
 - To publish an update:
-  1. Raise `INSTALLED` in `src/com/chq/fix/Update.java` (to 910, say) and rebuild.
+  1. Raise `INSTALLED` in `src/com/chq/fix/Update.java` (to 911, say) and rebuild.
   2. Set `Version` in `version.json` to the same number and write the changelog.
   3. Commit the new APK and `version.json` together and push to `main`.
 
@@ -391,7 +399,7 @@ server. All 15 tests pass:
 `test/RowsTest.java` checks the Movies page rows off the device: running the TMDB client's calls (direct,
 waiting, failing), the three rows and their TMDB filters, skipping repeated titles, what happens when TMDB
 is unreachable, the page-frame hooks (limit lifted, caption hidden, banner hidden once scrolled, cleared on
-leaving the page) and the banner Play colours. All 14 tests pass. Compose's own state classes won't run off
+leaving the page) and the banner Play colours, and that other pages are left alone. All 15 tests pass. Compose's own state classes won't run off
 the device, so the test swaps in plain stand-ins; run it with the build's fixed app jar and
 `-XX:+UnlockDiagnosticVMOptions -XX:-BytecodeVerificationRemote`.
 
@@ -436,7 +444,7 @@ display mode choice, 90 and 120 fps blending, playback focus, the fixed interfac
 | Fixed interface | any saved skin (none, classic, Arctic, a custom one) becomes C-flix; installed skins never loaded or listed |
 | Playback focus | on by default; far buffer uses 1 connection only while generating frames with focus on; frame generation thread at display priority (−8) with focus on; source checks run when no video plays |
 | Missed refreshes | percentage of the last second's refreshes; shown only while frame generation works |
-| Update check | version.json and the APK come from this repository; version.json's Version equals this build's (909), above the official 901 |
+| Update check | version.json and the APK come from this repository; version.json's Version equals this build's (910), above the official 901 |
 | FPS display status | follows the current video only; keeps the skip reason when the player gets its surface back; clears when the player lets go of the surface; off by default |
 
 `test/shader_test.py` runs the shipped shaders on Mesa's software OpenGL ES 2 with test frames
