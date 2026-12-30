@@ -87,6 +87,10 @@ public final class Look {
     }
 
     /** C-flix default sizes (SkinMetrics): smaller landscape cards, everything else as built in. */
+    /** The banner's Play button (vd.g.b): white, keeping the original's alpha (its focus dimming). */
+    public static long bannerFill(long color) { return (color & 0xFF00000000000000L) | (WHITE & 0x00FFFFFFFFFFFFFFL); }
+    /** The banner's Play button icon and text: black. */
+    public static long bannerInk(long color) { return BLACK; }
     public static nc.j cflixMetrics(nc.j m) {
         return new nc.j(m.a, m.b, m.c, m.d, m.e, LANDSCAPE_W, LANDSCAPE_H, m.h, m.i, m.j, m.k);
     }

@@ -9,10 +9,11 @@ v6.6 adds **playback focus** to leave more of the device to the video, and v6.7 
 blending at 120 fps** for TVs with a 120 Hz mode. v6.8 removes skins and makes the app's built-in
 **Netflix-style interface** the only look, and v6.9 renames the app **Media-HQ** with a new
 opening animation, icons and TV banner. v7.0 makes the screens closer to Netflix (white Play
-buttons, smaller cards, red progress bar), and v7.1 has a new cinematic opening. It's for personal use: it isn't from or endorsed by Inside4ndroid, and it's signed with
+buttons, smaller cards, red progress bar), v7.1 has a new cinematic opening, and v7.2 adds Trending, Most Popular and
+New Releases rows to the Movies page. It's for personal use: it isn't from or endorsed by Inside4ndroid, and it's signed with
 a different key from the official app.
 
-**[`CinemaHQ-v9.1-streamfix.apk`](CinemaHQ-v9.1-streamfix.apk)** (v7.1, update version 908)
+**[`CinemaHQ-v9.1-streamfix.apk`](CinemaHQ-v9.1-streamfix.apk)** (v7.2, update version 909)
 
 ## Why playback stalled
 
@@ -182,6 +183,23 @@ a different key from the official app.
   switched.
 - Updating re-runs the device check once, so it can look for a 90 Hz mode.
 
+**Movies page rows** (v7.2): the Movies page had one row and a lot of empty space under it. Now it has
+**Trending Now** (TMDB's trending this week), **Most Popular** and **New Releases** (the most popular films
+released in the last 60 days), up to 40 titles each, above the page's own Movies row, which still follows
+the Genre / Sort / Year filters. With the default filters that bottom row is also sorted by popularity, so
+it overlaps Most Popular until you change a filter.
+
+- The rows use the page's own row and card code, so cards look, focus and open the same; focusing one
+  shows it in the banner like before.
+- The page frame only had room for one row, so while the rows are showing it lifts that limit and the
+  rows scroll. Once you move down past the first row the banner hides so about three rows fit on a TV
+  screen; scrolling back to the top brings it back.
+- The rows load in the background through the app's own TMDB client. Until they arrive, or if TMDB
+  can't be reached, the page looks as before (it retries after a minute).
+- The banner's **Play** button is now white with black text too (it's a different button from the one
+  v7.0 changed, `vd.g.b`).
+- Only the Movies page has the rows so far, not TV Shows.
+
 **New opening animation** (v7.1): an original cinematic opener (not a copy of any service's
 intro). On black, a thin red light line flares out from the centre and opens like a slit to reveal
 MEDIA HQ, backlit in red; a red glow sweeps behind the letters, then the slit closes back to the
@@ -262,9 +280,9 @@ line, which flares and shrinks to a point. 3.5 s at 1080p60, about 0.85 MB.
 - `version.json` holds `Version`, a whole number in the app's scheme (major × 100 + minor, so 902
   shows as v9.2), and `Changelog`, the text shown in the update prompt. The app offers the update
   when `Version` is higher than its own.
-- This build is 908 (v6.5 was 902 ... v7.0 907, so all of them offer it as an update). Builds before v6.5 still check cinemahq.app; install one of these by hand once.
+- This build is 909 (v6.5 was 902 ... v7.1 908, so all of them offer it as an update). Builds before v6.5 still check cinemahq.app; install one of these by hand once.
 - To publish an update:
-  1. Raise `INSTALLED` in `src/com/chq/fix/Update.java` (to 909, say) and rebuild.
+  1. Raise `INSTALLED` in `src/com/chq/fix/Update.java` (to 910, say) and rebuild.
   2. Set `Version` in `version.json` to the same number and write the changelog.
   3. Commit the new APK and `version.json` together and push to `main`.
 
@@ -370,6 +388,13 @@ server. All 15 tests pass:
 | Provider that never answers | cut off with no results at the limit |
 | Provider that pauses, then answers in time | result passed through |
 
+`test/RowsTest.java` checks the Movies page rows off the device: running the TMDB client's calls (direct,
+waiting, failing), the three rows and their TMDB filters, skipping repeated titles, what happens when TMDB
+is unreachable, the page-frame hooks (limit lifted, caption hidden, banner hidden once scrolled, cleared on
+leaving the page) and the banner Play colours. All 14 tests pass. Compose's own state classes won't run off
+the device, so the test swaps in plain stand-ins; run it with the build's fixed app jar and
+`-XX:+UnlockDiagnosticVMOptions -XX:-BytecodeVerificationRemote`.
+
 `test/MenuTest.java` checks the Media Queue and Continue Watching logic. All 27 tests pass:
 
 | Test | Result |
@@ -411,7 +436,7 @@ display mode choice, 90 and 120 fps blending, playback focus, the fixed interfac
 | Fixed interface | any saved skin (none, classic, Arctic, a custom one) becomes C-flix; installed skins never loaded or listed |
 | Playback focus | on by default; far buffer uses 1 connection only while generating frames with focus on; frame generation thread at display priority (−8) with focus on; source checks run when no video plays |
 | Missed refreshes | percentage of the last second's refreshes; shown only while frame generation works |
-| Update check | version.json and the APK come from this repository; version.json's Version equals this build's (908), above the official 901 |
+| Update check | version.json and the APK come from this repository; version.json's Version equals this build's (909), above the official 901 |
 | FPS display status | follows the current video only; keeps the skip reason when the player gets its surface back; clears when the player lets go of the surface; off by default |
 
 `test/shader_test.py` runs the shipped shaders on Mesa's software OpenGL ES 2 with test frames

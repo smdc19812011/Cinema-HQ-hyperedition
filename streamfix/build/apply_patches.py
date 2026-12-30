@@ -606,6 +606,59 @@ def cflix_metrics(s):
                      "    move-result-object v0\n")
 
 
+ROWS = "Lcom/chq/fix/Rows;"
+ROW_CALL = "Lvd/g;->d(Ljava/util/List;Lkotlin/jvm/functions/Function1;Lp1/r;FFLkotlin/jvm/functions/Function0;ILa0/t1;Lj1/o;Lb1/u;II)V"
+
+
+def movie_rows(s):
+    """bc.y case 0 (the Movies page row, page model oc.t0 in field e): the single row call goes to
+    Rows.movies with the same arguments plus the page model (v6 is free there), which adds the
+    Trending Now / Most Popular / New Releases rows above it."""
+    a = s.index("    check-cast v1, Loc/t0;\n")
+    call = "    invoke-static/range {v7 .. v18}, " + ROW_CALL + "\n"
+    i = s.index(call, a)
+    assert s.count(call) == 2 and s.count(call, a) == 1  # TV case first, then Movies
+    new = "    iget-object v6, v0, Lbc/y;->e:Ljava/lang/Object;\n\n    invoke-static/range {v6 .. v18}, " + ROWS + \
+        "->movies(Ljava/lang/Object;" + ROW_CALL[ROW_CALL.index("(") + 1:] + "\n"
+    return s[:i] + new + s[i + len(call):]
+
+
+def frame_rows(s):
+    """sb.x.e (the C-flix page frame): banner height and row-slot height pass through Rows before the
+    layout is worked out (sb.x.H), and the banner and caption slots ask Rows whether to draw, so the
+    Movies rows can lift the one-row cap, draw the caption themselves and hide the banner once
+    scrolled down."""
+    m = re.search(r"\.method public static final e\(Lnc/a;FFZ.*?\n\.end method", s, re.S)
+    body = m.group(0)
+    h = "    invoke-static {v11, v2, v3, v4}, Lsb/x;->H(ZFFZ)Lsb/p;\n"
+    assert body.count(h) == 1
+    body = body.replace(h, "    invoke-static {v2}, " + ROWS + "->heroHeight(F)F\n\n    move-result v2\n\n"
+                        "    invoke-static {v3}, " + ROWS + "->rowHeight(F)F\n\n    move-result v3\n\n" + h)
+    for reg, name, fn in (("v5", "hero", "hero"), ("v6", "caption", "caption")):
+        pat = re.compile(r"    if-eqz %s, (:cond_\w+)\n((?:\s*\.line \d+\n)*\s*)const-string v12, \"%s\"" % (reg, name))
+        assert len(pat.findall(body)) == 1, name
+        body = pat.sub(lambda g: "    invoke-static {%s}, %s->%s(Lkotlin/jvm/functions/Function2;)Z\n\n"
+                       "    move-result v12\n\n    if-eqz v12, %s\n%sconst-string v12, \"%s\""
+                       % (reg, ROWS, fn, g.group(1), g.group(2), name), body)
+    return s[:m.start()] + body + s[m.end():]
+
+
+def banner_play(s):
+    """vd.g.b (the C-flix banner's Play button): white fill (keeping its focus dimming) and black
+    icon and text, via Look."""
+    m = re.search(r"\.method public static final b\(Lkotlin/jvm/functions/Function0;Lb1/u;I\)V.*?\n\.end method", s, re.S)
+    body = m.group(0)
+    fill = re.compile(r"(    :goto_5\n(?:\s*\.line \d+\n)*)(\s*if-eqz v10, :cond_8\n)")
+    ink = re.compile(r"(    :goto_7\n)")
+    assert len(fill.findall(body)) == 1 and len(ink.findall(body)) == 1
+    assert "iget-wide v12, v12, Lmc/d;->c:J" in body and "move-wide/from16 v17, v14" in body
+    body = fill.sub(lambda g: g.group(1) + "    invoke-static {v12, v13}, " + LOOK + "->bannerFill(J)J\n\n"
+                    "    move-result-wide v12\n" + g.group(2), body)
+    body = ink.sub(lambda g: g.group(1) + "    invoke-static/range {v17 .. v18}, " + LOOK + "->bannerInk(J)J\n\n"
+                   "    move-result-wide v17\n\n", body)
+    return s[:m.start()] + body + s[m.end():]
+
+
 def player_red_progress(s):
     """Player seek bar (ec.n0): the played part is the red accent all the time, not only while the
     bar has focus (it was dark grey otherwise)."""
@@ -662,6 +715,9 @@ def main():
     edit(root, "bc/l.smali", primary_ink)
     edit(root, "android/support/v4/media/session/b.smali", cflix_metrics)
     edit(root, "ec/n0.smali", player_red_progress)
+    edit(root, "bc/y.smali", movie_rows)
+    edit(root, "sb/x.smali", frame_rows)
+    edit(root, "vd/g.smali", banner_play)
     brand_files(root)
     brand_strings(root)
 
