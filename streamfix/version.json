@@ -1,4 +1,4 @@
 {
-  "Version": 912,
-  "Changelog": "Media-HQ v7.5: removes the bandwidth-sharing SDKs (EarnFM and Hopmn), so the app no longer uses your internet connection for other people's traffic. The 'Help Keep Media-HQ Free' popup and the Resource Sharing setting are gone too."
+  "Version": 913,
+  "Changelog": "Media-HQ v7.6: the Movies rows now come from several rankings (Trakt, Netflix's weekly Top 10, Apple, Stremio's Cinemeta and TMDB) instead of one, with new Top 10 on Netflix and Box Office rows, and each row shows different films."
 }

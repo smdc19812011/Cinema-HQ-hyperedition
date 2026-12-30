@@ -638,6 +638,14 @@ def movies_page(s):
     return s[:m.start()] + body + s[m.end():]
 
 
+def trakt_headers(s):
+    """nb.f (adds the app's Trakt headers): R8 left it without a constructor; Charts needs one."""
+    assert "<init>" not in s.replace("Ljava/lang/Object;-><init>", "")
+    i = s.index(".method public final intercept(")
+    return s[:i] + ".method public constructor <init>()V\n    .locals 0\n\n" \
+        "    invoke-direct {p0}, Ljava/lang/Object;-><init>()V\n\n    return-void\n.end method\n\n" + s[i:]
+
+
 def banner_play(s):
     """vd.g.b (the C-flix banner's Play button): white fill (keeping its focus dimming) and black
     icon and text, via Look."""
@@ -712,6 +720,7 @@ def main():
     edit(root, "bc/y.smali", movie_rows)
     edit(root, "bc/a.smali", movies_page)
     edit(root, "vd/g.smali", banner_play)
+    edit(root, "nb/f.smali", trakt_headers)
     no_sharing.remove(root)
     brand_files(root)
     brand_strings(root)

@@ -40,6 +40,26 @@ public final class RowsTest {
         return m;
     }
 
+    static TmdbMovie movie(int id, String title, String date) throws Exception {
+        TmdbMovie m = movie(id);
+        set(m, "title", title);
+        set(m, "releaseDate", date);
+        set(m, "posterPath", "/p.jpg");
+        return m;
+    }
+
+    static int distinct(List rows) {
+        java.util.Set<Integer> all = new java.util.HashSet<>();
+        for (Object r : rows) all.addAll(ids(r));
+        return all.size();
+    }
+
+    static boolean unique(List rows) {
+        int n = 0;
+        for (Object r : rows) n += ((List) r).size();
+        return n == distinct(rows);
+    }
+
     static TmdbPagedResponse page(Object... items) throws Exception {
         TmdbPagedResponse p = (TmdbPagedResponse) blank(TmdbPagedResponse.class);
         set(p, "results", new ArrayList<>(Arrays.asList(items)));
@@ -71,34 +91,124 @@ public final class RowsTest {
         Rows.add(into, seen, null);
         check("R4 rows skip repeats and non-movies", ids(into).equals(Arrays.asList(1, 2, 3)));
 
-        // R5-R6: fetching the three rows through a fake TMDB client
-        List<String> calls = new ArrayList<>();
+        // R5-R7: the rows, from a fake TMDB client and made-up charts
+        String today = Rows.day(0), since = Rows.day(-Rows.NEW_DAYS), old = "2001-05-05";
+        int year = Charts.number(today);
+        List<String> searches = java.util.Collections.synchronizedList(new ArrayList<>());
+        List<TmdbMovie> all = new ArrayList<>();
+        for (int i = 1; i <= 60; i++) all.add(movie(i, "Film " + i, i % 2 == 0 ? today : old));
+        all.add(movie(90, "Film 7", "2050-01-01"));   // same name, not out yet
+        all.add(movie(91, "Twin", old));
+        all.add(movie(92, "Twin", today));
+        all.add(movie(93, "Artless", today));
+        set(all.get(all.size() - 1), "posterPath", null);
         TmdbApi api = (TmdbApi) Proxy.newProxyInstance(TmdbApi.class.getClassLoader(), new Class[]{TmdbApi.class},
                 (proxy, m, a) -> {
+                    if (m.getName().equals("searchMovies")) {
+                        searches.add((String) a[0]);
+                        List<Object> hit = new ArrayList<>();
+                        for (TmdbMovie x : all) if (x.g().startsWith((String) a[0])) hit.add(x);
+                        return page(hit.toArray());
+                    }
                     int p = (Integer) a[0];
-                    if (m.getName().equals("getTrendingMovies")) {
-                        calls.add("trending " + p);
-                        return page(movie(100 + p), movie(100)); // 100 repeats on page 2
-                    }
-                    if (m.getName().equals("discoverMovies")) {
-                        calls.add("discover " + p + " " + a[1] + " " + a[5] + " " + a[6] + " adult=" + a[4]);
-                        return a[5] == null ? page(movie(200 + p)) : page(movie(300 + p));
-                    }
-                    throw new AssertionError(m.getName());
+                    if (p > 1) return page();
+                    if (m.getName().equals("getTrendingMovies")) return page(all.subList(0, 30).toArray());
+                    if (a[5] == null) return page(all.subList(0, 30).toArray());
+                    if (!since.equals(a[5]) || !today.equals(a[6])) throw new AssertionError("dates");
+                    return page(all.subList(0, 30).toArray());
                 });
-        List rows = Rows.fetch(api);
-        check("R5 three rows: trending, popular, new", rows != null && rows.size() == 3
-                && ids(rows.get(0)).equals(Arrays.asList(101, 100, 102))
-                && ids(rows.get(1)).equals(Arrays.asList(201, 202))
-                && ids(rows.get(2)).equals(Arrays.asList(301, 302)));
-        String today = Rows.day(0), since = Rows.day(-Rows.NEW_DAYS);
-        check("R6 popular sorts by popularity; new is the last " + Rows.NEW_DAYS + " days, popular first",
-                calls.contains("discover 1 popularity.desc null null adult=false")
-                        && calls.contains("discover 2 popularity.desc " + since + " " + today + " adult=false")
-                        && calls.contains("trending 2") && calls.size() == 6);
+        Charts none = new Charts();
+        List rows = Rows.fetch(api, new Rows.Tmdb(api), none);
+        check("R5 with only TMDB up, no film is in two rows", rows != null && rows.size() == Rows.TITLES.length
+                && ids(rows.get(Rows.TRENDING)).size() == Rows.ROW && ids(rows.get(Rows.POPULAR)).size() == 10
+                && ids(rows.get(Rows.NETFLIX)).isEmpty() && unique(rows) && searches.isEmpty());
+
+        Charts c = new Charts();
+        c.boxOffice = Arrays.asList(new Charts.Pick("Film 1", 0, 1, null), new Charts.Pick("Film 40", 0, 40, null));
+        c.netflix = Arrays.asList(new Charts.Pick("Twin", 0, 0, null), new Charts.Pick("FILM: 7", 0, 0, null),
+                new Charts.Pick("Film 40", 0, 0, null), new Charts.Pick("Not on TMDB", 0, 0, null),
+                new Charts.Pick("Artless", 0, 0, null));
+        c.watching = Arrays.asList(new Charts.Pick("Film 50", 0, 50, null), new Charts.Pick("Film 1", 0, 1, null));
+        c.week = Arrays.asList(new Charts.Pick("Film 50", 0, 50, null), new Charts.Pick("Film 52", 0, 52, null));
+        c.apple = Arrays.asList(new Charts.Pick("Film 54", year, 0, null), new Charts.Pick("Film 55", 2001, 0, null));
+        rows = Rows.fetch(api, new Rows.Tmdb(api), c);
+        List<Integer> trend = ids(rows.get(Rows.TRENDING)), pop = ids(rows.get(Rows.POPULAR));
+        check("R6 charts keep their own order, even a film that is on both",
+                ids(rows.get(Rows.BOX_OFFICE)).equals(Arrays.asList(1, 40))
+                        && ids(rows.get(Rows.NETFLIX)).equals(Arrays.asList(92, 40)));
+        check("R7 other rows skip films already shown", trend.contains(50) && !trend.contains(1)
+                && pop.equals(Arrays.asList(54, 52, 55)) && !ids(rows.get(Rows.FRESH)).contains(52));
+        boolean dated = true;
+        for (Object m : (List) rows.get(Rows.FRESH)) dated &= today.equals(((TmdbMovie) m).f());
+        check("R7b new releases are only recent films", dated && !((List) rows.get(Rows.FRESH)).isEmpty());
         TmdbApi down = (TmdbApi) Proxy.newProxyInstance(TmdbApi.class.getClassLoader(), new Class[]{TmdbApi.class},
                 (proxy, m, a) -> { throw new java.io.IOException("offline"); });
-        check("R7 nothing loaded gives no rows (page keeps its single row)", Rows.fetch(down) == null);
+        check("R7c nothing loaded gives no rows (page keeps its single row)",
+                Rows.fetch(down, new Rows.Tmdb(down), new Charts()) == null);
+        check("R7d the page's own row leaves out films shown above it",
+                ids(Rows.without(all, rows)).size() == all.size() - distinct(rows)
+                        && !ids(Rows.without(all, rows)).contains(50));
+
+        // R11-R12: the lists kept on disk
+        java.util.concurrent.atomic.AtomicReference<Object> shown = new java.util.concurrent.atomic.AtomicReference<>();
+        Rows.data = new Rows.Cell() {
+            public Object get() { return shown.get(); }
+
+            public void set(Object v) { shown.set(v); }
+        };
+        java.io.File f = java.io.File.createTempFile("rows", ".json");
+        long now = System.currentTimeMillis();
+        Rows.save(f, rows, now + 1000);
+        boolean good = Rows.restore(f, now);
+        check("R11 saved rows come back the same", good && rows.equals(shown.get()) && Rows.staleAt == now + 1000);
+        shown.set(null);
+        boolean stale = Rows.restore(f, now + 60_000);
+        boolean kept = shown.get() != null;
+        shown.set(null);
+        boolean ancient = Rows.restore(f, now + Rows.KEEP_MS + 60_000);
+        java.nio.file.Files.write(f.toPath(), "{\"until\":".getBytes());
+        boolean broken = Rows.restore(f, now);
+        check("R12 old rows show while new ones load; very old or damaged ones don't",
+                !stale && kept && !ancient && !broken && shown.get() == null);
+        f.delete();
+
+        // C1-C7: reading and blending the charts
+        List<Charts.Pick> t = Charts.trakt(com.google.gson.JsonParser.parseString("[{\"watchers\":9,\"movie\":{\"title\":\"A\","
+                + "\"year\":2026,\"ids\":{\"trakt\":1,\"imdb\":\"tt1\",\"tmdb\":11}}},{\"movie\":{\"title\":\"B\",\"year\":null,"
+                + "\"ids\":{\"tmdb\":null}}},{\"movie\":null}]"));
+        check("C1 Trakt", t.size() == 2 && t.get(0).tmdb == 11 && t.get(0).year == 2026 && "tt1".equals(t.get(0).imdb)
+                && t.get(1).tmdb == 0 && t.get(1).year == 0);
+        List<Charts.Pick> cm = Charts.cinemeta(com.google.gson.JsonParser.parseString("{\"metas\":[{\"id\":\"tt2\",\"name\":\"C\","
+                + "\"releaseInfo\":\"2025\",\"moviedb_id\":12},{\"id\":\"tt3\",\"name\":\"D\",\"year\":\"2024\"}]}"));
+        check("C2 Cinemeta", cm.size() == 2 && cm.get(0).tmdb == 12 && cm.get(0).year == 2025
+                && "tt3".equals(cm.get(1).imdb) && cm.get(1).year == 2024);
+        List<Charts.Pick> ap = Charts.apple(com.google.gson.JsonParser.parseString("{\"feed\":{\"entry\":[{\"im:name\":{\"label\":\"E\"},"
+                + "\"im:releaseDate\":{\"label\":\"2026-01-02T00:00:00-07:00\"}}]}}"));
+        check("C3b Apple's added year is dropped", Charts.bare("The Odyssey (2026)").equals("The Odyssey")
+                && Charts.bare("1917").equals("1917") && Charts.bare("Up (Extended)").equals("Up (Extended)"));
+        TmdbApi grinch = (TmdbApi) Proxy.newProxyInstance(TmdbApi.class.getClassLoader(), new Class[]{TmdbApi.class},
+                (proxy, m, a) -> page(movie(5, "Grinch Tales", old), movie(6, "The Grinch", old)));
+        check("C3c a chart's longer name still finds the film, but not a different one",
+                Rows.match(grinch, new Charts.Pick("Dr. Seuss' The Grinch", 0, 0, null), new java.util.HashMap<>()).b() == 6
+                        && Rows.match(grinch, new Charts.Pick("The Grinch Returns", 0, 0, null), new java.util.HashMap<>()) == null);
+        check("C3 Apple", ap.size() == 1 && ap.get(0).title.equals("E") && ap.get(0).year == 2026
+                && Charts.apple(com.google.gson.JsonParser.parseString("{\"feed\":{}}")).isEmpty());
+        String head = "week\tcategory\tweekly_rank\tshow_title\tseason_title\tweekly_hours_viewed\truntime\tweekly_views\tcumulative_weeks_in_top_10\n";
+        String table = head + today + "\tFilms (English)\t1\tTop\tN/A\t1\t1.5\t900\t1\n" + today
+                + "\tTV (English)\t1\tShow\tS1\t1\t1.5\t990\t1\n" + today + "\tFilms (Non-English)\t1\tMid\tN/A\t1\t1.5\t950\t1\n"
+                + "2020-01-01\tFilms (English)\t1\tOld\tN/A\t1\t1.5\t999\t1\n";
+        List<Charts.Pick> nf = Charts.netflix(new java.io.StringReader(table), Rows.day(-35));
+        check("C4 Netflix: newest week's films by views", nf.size() == 2 && nf.get(0).title.equals("Mid")
+                && nf.get(1).title.equals("Top"));
+        check("C5 Netflix: an old week is ignored", Charts.netflix(new java.io.StringReader(
+                head + "2021-07-04\tFilms (English)\t1\tOld\tN/A\t1\t1\t9\t1\n"), Rows.day(-35)).isEmpty());
+        List<Charts.Pick> mix = Charts.blend(
+                Arrays.asList(new Charts.Pick("X", 2026, 0, null), new Charts.Pick("Spider-Man: Año", 2026, 0, null)),
+                Arrays.asList(new Charts.Pick("Y", 2026, 7, null), new Charts.Pick("spider man ano", 2025, 8, "tt8")));
+        check("C6 blending puts films several sources agree on first", mix.size() == 3 && mix.get(0).tmdb == 8
+                && mix.get(1).title.equals("X"));
+        check("C7 same name from another decade is another film",
+                !new Charts.Pick("Revenge", 2017, 0, null).same(new Charts.Pick("Revenge", 2026, 0, null)));
 
         // R8-R9: banner Play colours
         long grey = (0xDBL << 56) | (0x333333L << 32);
